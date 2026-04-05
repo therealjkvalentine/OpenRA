@@ -6,7 +6,7 @@ import { parsePalFile } from '../../lib/palette/reader';
 import type { AIProvider } from '../../lib/ai/provider';
 import type { RGBAColor } from '../../lib/palette/types';
 
-const ICON_SIZE = 64;
+const DEFAULT_ICON_SIZE = 24; // Most RA vehicle sprites are 24x24
 
 const styles = {
 	container: {
@@ -160,38 +160,52 @@ export function IconGenerator() {
 		}
 	}, [selectedActor]);
 
+	// Get reference sprite from the main canvas (if visible)
+	const getReferenceDataUrl = (): string | undefined => {
+		const mainCanvas = document.querySelector('canvas');
+		if (mainCanvas && mainCanvas.width > 0) {
+			return mainCanvas.toDataURL('image/png');
+		}
+		return undefined;
+	};
+
+	const iconSize = DEFAULT_ICON_SIZE;
+
 	const handleGenerate = useCallback(async () => {
 		if (!provider || !apiKey || !prompt) return;
 		setGenerating(true);
 		setError(null);
 
 		try {
-			const dataUrl = await generateIcon(apiKey, provider, prompt, ICON_SIZE);
+			const referenceDataUrl = getReferenceDataUrl();
+			const dataUrl = await generateIcon(apiKey, provider, prompt, iconSize, referenceDataUrl);
 			setOriginalDataUrl(dataUrl);
 
-			// Draw original to canvas
+			// Draw original resized to target icon size, then quantize
 			const img = new Image();
 			img.onload = () => {
 				const origCanvas = originalCanvasRef.current;
 				if (origCanvas) {
-					origCanvas.width = ICON_SIZE;
-					origCanvas.height = ICON_SIZE;
+					// Show the AI output resized to target dimensions
+					origCanvas.width = iconSize;
+					origCanvas.height = iconSize;
 					const ctx = origCanvas.getContext('2d')!;
-					ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
-					ctx.drawImage(img, 0, 0, ICON_SIZE, ICON_SIZE);
+					ctx.imageSmoothingEnabled = false; // nearest-neighbor for pixel art
+					ctx.clearRect(0, 0, iconSize, iconSize);
+					ctx.drawImage(img, 0, 0, iconSize, iconSize);
 
-					// Quantize if palette available
+					// Quantize to game palette
 					if (palette) {
-						const imageData = ctx.getImageData(0, 0, ICON_SIZE, ICON_SIZE);
-						const indices = quantizeToPalette(imageData.data, ICON_SIZE, ICON_SIZE, palette);
+						const imageData = ctx.getImageData(0, 0, iconSize, iconSize);
+						const indices = quantizeToPalette(imageData.data, iconSize, iconSize, palette);
 						const quantizedRGBA = indexedToRGBA(indices, palette);
 
 						const qCanvas = quantizedCanvasRef.current;
 						if (qCanvas) {
-							qCanvas.width = ICON_SIZE;
-							qCanvas.height = ICON_SIZE;
+							qCanvas.width = iconSize;
+							qCanvas.height = iconSize;
 							const qCtx = qCanvas.getContext('2d')!;
-							const qImageData = qCtx.createImageData(ICON_SIZE, ICON_SIZE);
+							const qImageData = qCtx.createImageData(iconSize, iconSize);
 							qImageData.data.set(quantizedRGBA);
 							qCtx.putImageData(qImageData, 0, 0);
 						}
@@ -204,7 +218,7 @@ export function IconGenerator() {
 		} finally {
 			setGenerating(false);
 		}
-	}, [apiKey, provider, prompt, palette]);
+	}, [apiKey, provider, prompt, palette, iconSize]);
 
 	if (!selectedActor) return null;
 
@@ -260,18 +274,18 @@ export function IconGenerator() {
 					<div style={styles.previewBox}>
 						<canvas
 							ref={originalCanvasRef}
-							width={ICON_SIZE}
-							height={ICON_SIZE}
-							style={{ ...styles.canvas, width: ICON_SIZE * 2, height: ICON_SIZE * 2 }}
+							width={iconSize}
+							height={iconSize}
+							style={{ ...styles.canvas, width: iconSize * 4, height: iconSize * 4 }}
 						/>
 						<div style={styles.previewLabel}>AI Original</div>
 					</div>
 					<div style={styles.previewBox}>
 						<canvas
 							ref={quantizedCanvasRef}
-							width={ICON_SIZE}
-							height={ICON_SIZE}
-							style={{ ...styles.canvas, width: ICON_SIZE * 2, height: ICON_SIZE * 2 }}
+							width={iconSize}
+							height={iconSize}
+							style={{ ...styles.canvas, width: iconSize * 4, height: iconSize * 4 }}
 						/>
 						<div style={styles.previewLabel}>Palette Quantized</div>
 					</div>

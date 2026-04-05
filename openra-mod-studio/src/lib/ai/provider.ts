@@ -37,18 +37,28 @@ export async function generateIcon(
 	provider: AIProvider,
 	prompt: string,
 	size: number = 64,
+	referenceDataUrl?: string,
 ): Promise<string> {
-	const systemPrompt = `You are generating a small ${size}x${size} pixel art icon for a real-time strategy game (Command & Conquer / Red Alert style). The icon should be a top-down or 3/4 isometric view with transparent background. Use a limited color palette suitable for retro pixel art. The art style should match classic 1990s RTS games.`;
+	const styleGuide = `Generate pixel art in the style of Command & Conquer: Red Alert (1996). Requirements:
+- Top-down isometric 3/4 bird's-eye view perspective
+- Chunky visible square pixels with NO anti-aliasing or gradients
+- Limited military color palette: olive green, dark green, tan/gold, brown, dark gray, black
+- The final sprite will be scaled down to ${size}x${size} pixels so keep shapes simple and bold
+- Transparent/empty background
+- Shading uses only 2-3 shades per material surface
+- Style should match a 1990s RTS game sprite`;
 
-	const fullPrompt = `${systemPrompt}\n\nGenerate: ${prompt}`;
+	const fullPrompt = `${styleGuide}\n\nGenerate: ${prompt}`;
 
 	switch (provider.name) {
 		case 'openai':
 			return await generateOpenAI(apiKey, fullPrompt, size);
 		case 'anthropic':
 			return await generateAnthropic(apiKey, fullPrompt, size);
+		case 'google':
+			return await generateGemini(apiKey, fullPrompt, referenceDataUrl);
 		default:
-			throw new Error(`Provider ${provider.displayName} is not yet supported for image generation. Try OpenAI or Anthropic.`);
+			throw new Error(`Provider ${provider.displayName} is not yet supported. Try OpenAI, Anthropic, or Google Gemini.`);
 	}
 }
 
@@ -76,6 +86,53 @@ async function generateOpenAI(apiKey: string, prompt: string, size: number): Pro
 	const data = await response.json();
 	const b64 = data.data[0].b64_json;
 	return `data:image/png;base64,${b64}`;
+}
+
+async function generateGemini(apiKey: string, prompt: string, referenceDataUrl?: string): Promise<string> {
+	const parts: Array<Record<string, unknown>> = [];
+
+	// Add reference image if provided
+	if (referenceDataUrl) {
+		const match = referenceDataUrl.match(/^data:([^;]+);base64,(.+)$/);
+		if (match) {
+			parts.push({
+				inlineData: { mimeType: match[1], data: match[2] },
+			});
+		}
+	}
+
+	parts.push({ text: (referenceDataUrl
+		? 'This is a reference sprite from the game. Match this EXACT style, color palette, perspective, and level of detail. '
+		: '') + prompt
+	});
+
+	const response = await fetch(
+		`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${apiKey}`,
+		{
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				contents: [{ parts }],
+				generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+			}),
+		},
+	);
+
+	if (!response.ok) {
+		const error = await response.json();
+		throw new Error(`Gemini error: ${error.error?.message ?? response.statusText}`);
+	}
+
+	const data = await response.json();
+	const responseParts = data.candidates?.[0]?.content?.parts ?? [];
+
+	for (const part of responseParts) {
+		if (part.inlineData) {
+			return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+		}
+	}
+
+	throw new Error('Gemini did not return an image. Try a different prompt.');
 }
 
 async function generateAnthropic(apiKey: string, prompt: string, size: number): Promise<string> {
