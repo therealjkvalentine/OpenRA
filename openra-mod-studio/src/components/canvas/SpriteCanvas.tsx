@@ -98,8 +98,18 @@ export function SpriteCanvas() {
 		const px = imageData.data;
 
 		// Calculate body frame index
+		// Use sequence Length if specified, otherwise facings count, otherwise 1 (single frame)
 		const bodyStart = activeSeq.start;
-		const bodyFrameCount = activeSeq.facings > 1 ? activeSeq.facings : (bodyShp.frames.length - bodyStart);
+		let bodyFrameCount: number;
+		if (activeSeq.length !== null) {
+			// Length: * means all remaining frames
+			bodyFrameCount = activeSeq.length === -1 ? (bodyShp.frames.length - bodyStart) : activeSeq.length;
+		} else if (activeSeq.facings > 1) {
+			bodyFrameCount = activeSeq.facings;
+		} else {
+			// No length, no facings: single frame (default for buildings/static sequences)
+			bodyFrameCount = 1;
+		}
 		const bodyFrameIdx = bodyStart + (currentFrame % Math.max(1, bodyFrameCount));
 		const bodyFrame = bodyShp.frames[Math.min(bodyFrameIdx, bodyShp.frames.length - 1)];
 
@@ -139,10 +149,11 @@ export function SpriteCanvas() {
 		const bodyFile = activeSeq.filename ?? `${selectedActor!.sequenceImageId}.shp`;
 		const bodyShp = sprites.get(bodyFile);
 		if (!bodyShp) return;
-		const frameCount = activeSeq.facings > 1 ? activeSeq.facings : (bodyShp.frames.length - activeSeq.start);
-		const tickMs = frameCount <= 4 ? 500 : frameCount <= 16 ? 200 : 80;
+		const fc = calcFrameCount(activeSeq, bodyShp);
+		if (fc <= 1) { setPlaying(false); return; } // Don't animate single frames
+		const tickMs = activeSeq.tick !== 40 ? activeSeq.tick : (fc <= 4 ? 500 : fc <= 16 ? 200 : 80);
 		const interval = setInterval(() => {
-			setCurrentFrame(f => (f + 1) % Math.max(1, frameCount));
+			setCurrentFrame(f => (f + 1) % fc);
 		}, tickMs);
 		return () => clearInterval(interval);
 	}, [playing, sprites, activeSeq]);
@@ -154,9 +165,7 @@ export function SpriteCanvas() {
 	// Calculate frame count for display
 	const bodyFile = activeSeq?.filename ?? `${selectedActor.sequenceImageId}.shp`;
 	const bodyShp = sprites.get(bodyFile ?? '');
-	const frameCount = activeSeq && bodyShp
-		? (activeSeq.facings > 1 ? activeSeq.facings : (bodyShp.frames.length - activeSeq.start))
-		: 0;
+	const frameCount = activeSeq && bodyShp ? calcFrameCount(activeSeq, bodyShp) : 0;
 
 	return (
 		<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 12 }}>
@@ -248,6 +257,14 @@ export function SpriteCanvas() {
 			<IconGenerator />
 		</div>
 	);
+}
+
+function calcFrameCount(seq: SequenceEntry, shp: ShpFile): number {
+	if (seq.length !== null) {
+		return seq.length === -1 ? (shp.frames.length - seq.start) : seq.length;
+	}
+	if (seq.facings > 1) return seq.facings;
+	return 1; // Default: single frame for static sequences
 }
 
 const tag = { background: '#3a2020', padding: '2px 7px', borderRadius: 4, fontSize: 11, color: '#c8b8a0' } as const;
