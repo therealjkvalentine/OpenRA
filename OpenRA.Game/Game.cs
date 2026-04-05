@@ -686,6 +686,27 @@ namespace OpenRA
 			InnerLogicTick(OrderManager);
 			if (worldRenderer != null && OrderManager.World != worldRenderer.World)
 				InnerLogicTick(worldRenderer.World.OrderManager);
+
+#if DEBUG
+			// Dev: file-based command injection. Write chat commands to Support/.run-command.
+			// Each line is issued as a Chat order (e.g. "/all", "/give-cash 50000").
+			// Requires an active World — commands are no-ops on the main menu.
+			var cmdFile = Path.Combine(Platform.SupportDir, ".run-command");
+			if (File.Exists(cmdFile))
+			{
+				string[] lines;
+				try
+				{
+					lines = File.ReadAllLines(cmdFile);
+					File.Delete(cmdFile);
+				}
+				catch { return; }
+
+				foreach (var line in lines)
+					if (!string.IsNullOrWhiteSpace(line))
+						OrderManager.IssueOrder(Order.Chat(line.Trim()));
+			}
+#endif
 		}
 
 		public static void PerformDelayedActions()
@@ -757,6 +778,16 @@ namespace OpenRA
 					takeScreenshot = false;
 					TakeScreenshotInner();
 				}
+
+#if DEBUG
+				// Dev: file-based screenshot trigger. Touch Support/.take-screenshot to capture.
+				var sentinel = Path.Combine(Platform.SupportDir, ".take-screenshot");
+				if (File.Exists(sentinel))
+				{
+					try { File.Delete(sentinel); } catch { }
+					TakeScreenshotInner();
+				}
+#endif
 			}
 
 			var isActive = !(worldRenderer?.World.Paused ?? true);
