@@ -38,7 +38,10 @@ export function buildModIndex(
 		// Skip actors without a Buildable trait (not buildable units)
 		if (!actor.queue) continue;
 
-		const imageId = actor.id.toLowerCase();
+		// Check for RenderSprites.Image override (e.g., fake buildings use real building sprites)
+		const renderSprites = actor.traits['RenderSprites'];
+		const imageOverride = renderSprites ? getVal(renderSprites, 'Image') : null;
+		const imageId = imageOverride?.toLowerCase() ?? actor.id.toLowerCase();
 		const seqImage = seqMap.get(imageId);
 
 		const iconSeq = seqImage?.sequences.find(s => s.name === 'icon');
