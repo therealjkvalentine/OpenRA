@@ -111,10 +111,10 @@ app.get('/api/palette/:modId/*', (req, res) => {
 		}
 	}
 
-	// Try extracting from MIX archives
+	// Try extracting from MIX archives (reverse order - later overrides earlier)
 	const archives = getMixArchives(modId);
-	for (const archive of archives) {
-		const data = archive.extract(palPath);
+	for (let i = archives.length - 1; i >= 0; i--) {
+		const data = archives[i].extract(palPath);
 		if (data) {
 			res.type('application/octet-stream').send(data);
 			return;
@@ -168,11 +168,13 @@ app.get('/api/mod/:modId/sprite/*', (req, res) => {
 		return;
 	}
 
-	// Search MIX archives
+	// Search MIX archives in reverse order (later archives override earlier ones,
+	// matching engine behavior where hires.mix overrides conquer.mix)
 	const archives = getMixArchives(modId);
-	for (const archive of archives) {
-		const data = archive.extract(spritePath);
+	for (let i = archives.length - 1; i >= 0; i--) {
+		const data = archives[i].extract(spritePath);
 		if (data) {
+			console.log(`  ${spritePath}: found in ${archives[i].archiveName} (${data.length} bytes)`);
 			res.type('application/octet-stream').send(data);
 			return;
 		}

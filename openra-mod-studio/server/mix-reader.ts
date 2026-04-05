@@ -173,6 +173,7 @@ export class MixArchive {
 	}
 
 	get entryCount(): number { return this.index.entries.size; }
+	get archiveName(): string { return this.name; }
 }
 
 /**

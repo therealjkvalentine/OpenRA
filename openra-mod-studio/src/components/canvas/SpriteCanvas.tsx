@@ -121,17 +121,23 @@ export function SpriteCanvas() {
 			}
 		}
 
-		// Overlay turret if viewing idle and turret sequence exists
-		if (activeSeqName === 'idle' && turretSeq) {
-			const turretFile = turretSeq.filename ?? bodyFile;
-			const turretShp = sprites.get(turretFile);
-			if (turretShp) {
-				const turretFrameIdx = turretSeq.start + (currentFrame % Math.max(1, turretSeq.facings));
-				const turretFrame = turretShp.frames[Math.min(turretFrameIdx, turretShp.frames.length - 1)];
-				if (turretFrame && turretFrame.data.length === bodyFrame?.data.length) {
-					for (let i = 0; i < turretFrame.data.length; i++) {
-						const idx = turretFrame.data[i];
-						if (idx === 0) continue; // transparent - don't overwrite body
+		// Overlay additional layers on the idle view:
+		// - turret sequence for turreted units (tanks, AA guns)
+		// - build-top sequence for buildings (factory doors, roofs)
+		if (activeSeqName === 'idle') {
+			const overlaySeqs = [turretSeq, sequences.find(s => s.name === 'build-top')].filter(Boolean);
+			for (const overlaySrc of overlaySeqs) {
+				const overlay = overlaySrc!;
+				const overlayFile = overlay.filename ?? bodyFile;
+				const overlayShp = sprites.get(overlayFile);
+				if (!overlayShp) continue;
+				const overlayFc = calcFrameCount(overlay, overlayShp);
+				const overlayFrameIdx = overlay.start + (currentFrame % Math.max(1, overlayFc));
+				const overlayFrame = overlayShp.frames[Math.min(overlayFrameIdx, overlayShp.frames.length - 1)];
+				if (overlayFrame && overlayFrame.data.length === bodyFrame?.data.length) {
+					for (let i = 0; i < overlayFrame.data.length; i++) {
+						const idx = overlayFrame.data[i];
+						if (idx === 0) continue; // transparent
 						const [r, g, b, a] = palette[idx];
 						const o = i * 4;
 						px[o] = r; px[o+1] = g; px[o+2] = b; px[o+3] = a;
@@ -186,7 +192,9 @@ export function SpriteCanvas() {
 								background: activeSeqName === seq.name ? '#6b3030' : '#3a2020',
 								color: activeSeqName === seq.name ? '#e8dcc8' : '#8a7e6b',
 							}}>
-							{seq.name}{seq.name === 'idle' && turretSeq ? '+turret' : ''}
+							{seq.name}
+							{seq.name === 'idle' && turretSeq ? '+turret' : ''}
+							{seq.name === 'idle' && sequences.find(s => s.name === 'build-top') ? '+top' : ''}
 						</button>
 					))}
 				</div>
