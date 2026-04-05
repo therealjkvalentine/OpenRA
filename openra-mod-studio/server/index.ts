@@ -113,6 +113,17 @@ app.get('/api/palettes/:modId', (req, res) => {
 	res.json({ palettes });
 });
 
+// Serve raw sprite file from bits/ directory
+app.get('/api/mod/:modId/sprite/*', (req, res) => {
+	const spritePath = (req.params as unknown as Record<string, string>)[0];
+	const filePath = path.join(REPO_ROOT, 'mods', req.params.modId, 'bits', spritePath);
+	if (fs.existsSync(filePath)) {
+		res.type('application/octet-stream').send(fs.readFileSync(filePath));
+		return;
+	}
+	res.status(404).json({ error: `Sprite not found: ${spritePath}` });
+});
+
 // Open a mod folder in the system file manager
 app.post('/api/mod/:modId/open', (req, res) => {
 	const modDir = path.join(REPO_ROOT, 'mods', req.params.modId);
