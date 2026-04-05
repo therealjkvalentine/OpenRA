@@ -1,0 +1,115 @@
+export type AIProviderName = 'openai' | 'anthropic' | 'google' | 'stability' | 'replicate' | 'unknown';
+
+export interface AIProvider {
+	name: AIProviderName;
+	displayName: string;
+}
+
+const PROVIDERS: Record<string, AIProvider> = {
+	openai: { name: 'openai', displayName: 'OpenAI (DALL-E)' },
+	anthropic: { name: 'anthropic', displayName: 'Anthropic (Claude)' },
+	google: { name: 'google', displayName: 'Google (Gemini)' },
+	stability: { name: 'stability', displayName: 'Stability AI' },
+	replicate: { name: 'replicate', displayName: 'Replicate' },
+	unknown: { name: 'unknown', displayName: 'Unknown Provider' },
+};
+
+/**
+ * Auto-detect AI provider from API key prefix.
+ */
+export function detectProvider(apiKey: string): AIProvider {
+	const key = apiKey.trim();
+	if (key.startsWith('sk-ant-')) return PROVIDERS.anthropic;
+	if (key.startsWith('sk-proj-') || (key.startsWith('sk-') && key.length > 40)) return PROVIDERS.openai;
+	if (key.startsWith('r8_') || key.startsWith('r_')) return PROVIDERS.replicate;
+	if (key.startsWith('key-')) return PROVIDERS.stability;
+	// Google keys are typically AIza... (39 chars)
+	if (key.startsWith('AIza') && key.length >= 39) return PROVIDERS.google;
+	return PROVIDERS.unknown;
+}
+
+/**
+ * Generate a pixel art icon image via AI provider.
+ * Returns a base64-encoded PNG data URL.
+ */
+export async function generateIcon(
+	apiKey: string,
+	provider: AIProvider,
+	prompt: string,
+	size: number = 64,
+): Promise<string> {
+	const systemPrompt = `You are generating a small ${size}x${size} pixel art icon for a real-time strategy game (Command & Conquer / Red Alert style). The icon should be a top-down or 3/4 isometric view with transparent background. Use a limited color palette suitable for retro pixel art. The art style should match classic 1990s RTS games.`;
+
+	const fullPrompt = `${systemPrompt}\n\nGenerate: ${prompt}`;
+
+	switch (provider.name) {
+		case 'openai':
+			return await generateOpenAI(apiKey, fullPrompt, size);
+		case 'anthropic':
+			return await generateAnthropic(apiKey, fullPrompt, size);
+		default:
+			throw new Error(`Provider ${provider.displayName} is not yet supported for image generation. Try OpenAI or Anthropic.`);
+	}
+}
+
+async function generateOpenAI(apiKey: string, prompt: string, size: number): Promise<string> {
+	const response = await fetch('https://api.openai.com/v1/images/generations', {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			'Authorization': `Bearer ${apiKey}`,
+		},
+		body: JSON.stringify({
+			model: 'dall-e-3',
+			prompt,
+			n: 1,
+			size: '1024x1024', // DALL-E 3 minimum, we'll resize
+			response_format: 'b64_json',
+		}),
+	});
+
+	if (!response.ok) {
+		const error = await response.json();
+		throw new Error(`OpenAI error: ${error.error?.message ?? response.statusText}`);
+	}
+
+	const data = await response.json();
+	const b64 = data.data[0].b64_json;
+	return `data:image/png;base64,${b64}`;
+}
+
+async function generateAnthropic(apiKey: string, prompt: string, size: number): Promise<string> {
+	// Use Claude's image generation capability
+	const response = await fetch('https://api.anthropic.com/v1/messages', {
+		method: 'POST',
+		headers: {
+			'Content-Type': 'application/json',
+			'x-api-key': apiKey,
+			'anthropic-version': '2023-06-01',
+			'anthropic-dangerous-direct-browser-access': 'true',
+		},
+		body: JSON.stringify({
+			model: 'claude-sonnet-4-20250514',
+			max_tokens: 1024,
+			messages: [{
+				role: 'user',
+				content: prompt + '\n\nPlease generate this as a pixel art image.',
+			}],
+		}),
+	});
+
+	if (!response.ok) {
+		const error = await response.json();
+		throw new Error(`Anthropic error: ${error.error?.message ?? response.statusText}`);
+	}
+
+	const data = await response.json();
+	// Extract image from response if present
+	for (const block of data.content) {
+		if (block.type === 'image') {
+			return `data:${block.media_type};base64,${block.data}`;
+		}
+	}
+
+	throw new Error('No image generated in response. Try using OpenAI with DALL-E for image generation.');
+}
