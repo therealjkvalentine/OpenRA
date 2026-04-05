@@ -181,18 +181,42 @@ app.get('/api/mod/:modId/sprite/*', (req, res) => {
 	res.status(404).json({ error: `Sprite not found: ${spritePath}` });
 });
 
-// Open mod folder in file manager
-app.post('/api/mod/:modId/open', (req, res) => {
-	const modDir = path.join(REPO_ROOT, 'mods', req.params.modId);
-	if (!fs.existsSync(modDir)) {
-		res.status(404).json({ error: 'Mod directory not found' });
-		return;
-	}
+// Open the mods/ directory in file manager
+app.post('/api/open-mods-dir', (_req, res) => {
+	const modsDir = path.join(REPO_ROOT, 'mods');
 	const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-	exec(`${cmd} "${modDir}"`, (err) => {
+	exec(`${cmd} "${modsDir}"`, (err) => {
 		if (err) res.status(500).json({ error: err.message });
 		else res.json({ ok: true });
 	});
+});
+
+// Copy a mod to a new directory
+app.post('/api/mod/:modId/copy', (req, res) => {
+	const srcDir = path.join(REPO_ROOT, 'mods', req.params.modId);
+	const newName = req.body?.newName;
+	if (!newName || typeof newName !== 'string') {
+		res.status(400).json({ error: 'newName is required' });
+		return;
+	}
+	// Sanitize name
+	const safeName = newName.replace(/[^a-zA-Z0-9_-]/g, '');
+	if (!safeName) {
+		res.status(400).json({ error: 'Invalid mod name' });
+		return;
+	}
+	const destDir = path.join(REPO_ROOT, 'mods', safeName);
+	if (fs.existsSync(destDir)) {
+		res.status(409).json({ error: `mods/${safeName}/ already exists` });
+		return;
+	}
+	if (!fs.existsSync(srcDir)) {
+		res.status(404).json({ error: `Source mod not found` });
+		return;
+	}
+	// Recursive copy
+	fs.cpSync(srcDir, destDir, { recursive: true });
+	res.json({ ok: true, path: `mods/${safeName}` });
 });
 
 app.listen(PORT, () => {

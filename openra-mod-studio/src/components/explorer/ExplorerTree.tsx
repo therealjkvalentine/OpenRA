@@ -141,12 +141,29 @@ export function ExplorerTree() {
 		};
 	}, [index, search]);
 
-	const handleCopyPath = () => {
-		navigator.clipboard.writeText(modPath);
+	const handleCopy = async () => {
+		const name = prompt(`New mod name (copy of ${modId}):`, `${modId}-new`);
+		if (!name) return;
+		try {
+			const res = await fetch(`/api/mod/${modId}/copy`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ newName: name }),
+			});
+			const data = await res.json();
+			if (data.ok) {
+				alert(`Mod copied to mods/${name}/`);
+			} else {
+				alert(`Error: ${data.error}`);
+			}
+		} catch (e) {
+			alert(`Failed to copy: ${e}`);
+		}
 	};
 
-	const handleOpenFolder = () => {
-		fetch(`/api/mod/${modId}/open`, { method: 'POST' });
+	const handleOpen = () => {
+		// Open the parent mods/ directory so they can see all mods
+		fetch('/api/open-mods-dir', { method: 'POST' });
 	};
 
 	if (!filteredIndex) return <div style={{ padding: 16, color: '#6c7086', fontSize: 12 }}>Loading mod...</div>;
@@ -155,10 +172,10 @@ export function ExplorerTree() {
 		<div style={styles.container}>
 			<div style={styles.modPathBar}>
 				<span style={styles.modPathText}>{modPath}/</span>
-				<button style={styles.pathBtn} onClick={handleCopyPath} title="Copy path">
+				<button style={styles.pathBtn} onClick={handleCopy} title="Copy this mod to a new directory for editing">
 					Copy
 				</button>
-				<button style={styles.pathBtn} onClick={handleOpenFolder} title="Open in file manager">
+				<button style={styles.pathBtn} onClick={handleOpen} title="Open mods directory in file manager">
 					Open
 				</button>
 			</div>

@@ -1,4 +1,10 @@
+import { getNodeValue } from '../miniyaml';
+import type { MiniYamlNode } from '../miniyaml';
 import type { ActorDefinition, SequenceImage, ActorEntry, FactionGroup, QueueGroup, ModIndex } from './types';
+
+function getVal(trait: MiniYamlNode, key: string): string | null {
+	return getNodeValue(trait.children, key);
+}
 
 // Faction detection: match prerequisite patterns like ~vehicles.allies, ~infantry.soviet
 // Also detect sub-factions (england, france, germany -> allies; ukraine -> soviet)
@@ -40,6 +46,20 @@ export function buildModIndex(
 
 		const faction = detectFaction(actor.prerequisites);
 
+		// Extract combat traits
+		const healthTrait = actor.traits['Health'];
+		const armorTrait = actor.traits['Armor'];
+		const mobileTrait = actor.traits['Mobile'];
+		const armamentTrait = actor.traits['Armament'] ?? actor.traits['Armament@PRIMARY'];
+		const revealsTrait = actor.traits['RevealsShroud'];
+
+		const healthVal = healthTrait ? getVal(healthTrait, 'HP') : null;
+		const armorType = armorTrait ? getVal(armorTrait, 'Type') : null;
+		const speed = mobileTrait ? getVal(mobileTrait, 'Speed') : null;
+		const weapon = armamentTrait ? getVal(armamentTrait, 'Weapon') : null;
+		const sight = revealsTrait ? getVal(revealsTrait, 'Range') : null;
+		const turnSpeed = mobileTrait ? getVal(mobileTrait, 'TurnSpeed') : null;
+
 		entries.push({
 			id: actor.id,
 			displayName: actor.displayName ?? actor.id,
@@ -53,6 +73,12 @@ export function buildModIndex(
 			bodyFilename: idleSeq?.filename ?? null,
 			facings: idleSeq?.facings ?? 1,
 			inheritsFrom: actor.inheritsFrom,
+			health: healthVal ? parseInt(healthVal, 10) || null : null,
+			armorType,
+			speed: speed ? parseInt(speed, 10) || null : null,
+			weapon,
+			sight,
+			turnSpeed: turnSpeed ? parseInt(turnSpeed, 10) || null : null,
 		});
 	}
 

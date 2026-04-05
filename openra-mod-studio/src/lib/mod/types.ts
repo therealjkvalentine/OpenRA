@@ -49,6 +49,13 @@ export interface ActorEntry {
 	bodyFilename: string | null;
 	facings: number;
 	inheritsFrom: string[];
+	// Combat traits
+	health: number | null;
+	armorType: string | null;
+	speed: number | null;
+	weapon: string | null;
+	sight: string | null;
+	turnSpeed: number | null;
 }
 
 export interface FactionGroup {
