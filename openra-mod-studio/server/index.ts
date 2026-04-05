@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
+import { exec } from 'child_process';
 
 const app = express();
 const PORT = 3001;
@@ -110,6 +111,20 @@ app.get('/api/palettes/:modId', (req, res) => {
 		}
 	}
 	res.json({ palettes });
+});
+
+// Open a mod folder in the system file manager
+app.post('/api/mod/:modId/open', (req, res) => {
+	const modDir = path.join(REPO_ROOT, 'mods', req.params.modId);
+	if (!fs.existsSync(modDir)) {
+		res.status(404).json({ error: 'Mod directory not found' });
+		return;
+	}
+	const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+	exec(`${cmd} "${modDir}"`, (err) => {
+		if (err) res.status(500).json({ error: err.message });
+		else res.json({ ok: true });
+	});
 });
 
 app.listen(PORT, () => {

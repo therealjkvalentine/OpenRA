@@ -40,7 +40,7 @@ const styles = {
 	panels: {
 		flex: 1,
 		display: 'grid',
-		gridTemplateColumns: '260px 1fr 300px',
+		gridTemplateColumns: '220px 1fr 300px',
 		overflow: 'hidden',
 	},
 	panel: {

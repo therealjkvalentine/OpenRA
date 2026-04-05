@@ -1,9 +1,10 @@
 import type { ActorDefinition, SequenceImage, ActorEntry, FactionGroup, QueueGroup, ModIndex } from './types';
 
-const FACTION_PATTERNS: Record<string, string[]> = {
-	allies: ['~vehicles.allies', '~structures.allies', '~infantry.allies', '~ships.allies', '~aircraft.allies'],
-	soviet: ['~vehicles.soviet', '~structures.soviet', '~infantry.soviet', '~ships.soviet', '~aircraft.soviet'],
-};
+// Faction detection: match prerequisite patterns like ~vehicles.allies, ~infantry.soviet
+// Also detect sub-factions (england, france, germany -> allies; ukraine -> soviet)
+const ALLIED_SUBFACTIONS = ['allies', 'england', 'france', 'germany'];
+const SOVIET_SUBFACTIONS = ['soviet', 'ukraine'];
+const QUEUE_PREFIXES = ['vehicles', 'structures', 'infantry', 'ships', 'aircraft'];
 
 const FACTION_DISPLAY: Record<string, string> = {
 	allies: 'Allies',
@@ -89,9 +90,13 @@ export function buildModIndex(
 }
 
 function detectFaction(prerequisites: string[]): string | null {
-	for (const [faction, patterns] of Object.entries(FACTION_PATTERNS)) {
-		if (prerequisites.some(p => patterns.includes(p))) {
-			return faction;
+	for (const prereq of prerequisites) {
+		// Match patterns like ~vehicles.allies, ~infantry.england, ~ships.soviet
+		const match = prereq.match(/^~(?:vehicles|structures|infantry|ships|aircraft)\.(\w+)$/);
+		if (match) {
+			const subfaction = match[1];
+			if (ALLIED_SUBFACTIONS.includes(subfaction)) return 'allies';
+			if (SOVIET_SUBFACTIONS.includes(subfaction)) return 'soviet';
 		}
 	}
 	return null;
