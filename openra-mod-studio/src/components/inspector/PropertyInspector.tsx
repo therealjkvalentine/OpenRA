@@ -2,53 +2,35 @@ import { useState } from 'react';
 import { useModStore } from '../../stores/modStore';
 import type { ActorEntry, SequenceImage } from '../../lib/mod/types';
 
-const TOOLTIPS: Record<string, string> = {
-	id: 'Internal actor identifier used in rules YAML. Must be unique across the mod.',
-	name: 'Display name shown in-game (resolved from fluent localization).',
-	faction: 'Which faction can build this unit. Detected from prerequisite rules.',
-	queue: 'Production queue this unit is built from (Vehicle, Infantry, Building, etc).',
-	cost: 'Credits to build. Also determines build time: higher cost = longer build.',
-	buildOrder: 'Position in the build sidebar. Lower = appears first. e.g. 120 = early, 230 = late.',
-	imageId: 'Sequence image name for sprite lookup. Usually the lowercase actor ID.',
-	bodyFile: 'SHP sprite file with the unit\'s in-game appearance and directional frames.',
-	iconFile: 'SHP sprite file for the build sidebar icon.',
-	facings: 'Directional sprites. 8 = infantry, 32 = vehicles. More = smoother rotation.',
-	hasIcon: 'Whether a dedicated icon sprite exists for the build sidebar.',
-	health: 'Hit points. Unit is destroyed when HP reaches 0.',
-	armor: 'Armor class. Determines damage multipliers from different weapon warheads.',
-	speed: 'Movement speed in internal units. Higher = faster.',
-	weapon: 'Primary weapon ID. References a weapon definition in weapons.yaml.',
-	sight: 'Vision range. How far the unit reveals fog of war.',
-	turnSpeed: 'How fast the unit rotates. Higher = faster turning.',
-};
+// RA-specific value enums
+const ARMOR_TYPES = ['None', 'Light', 'Heavy', 'Wood', 'Concrete'];
+const RA_WEAPONS = [
+	'120mm', 'Colt45', 'M1Carbine', 'M60mg', 'ChainGun', 'Dragon', 'Flamer',
+	'Grenade', 'Heal', 'MammothTusk', 'Maverick', 'Nike', 'Pistol',
+	'RedEye', 'SCUD', 'Stinger', 'StingerAA', 'TeslaZap', 'TTankZap',
+	'TorpTube', 'TurretGun', 'V2Explode', 'Vulcan', 'ZSU-23', 'DepthCharge',
+	'DogJaw', 'HellfireAA', 'HellfireAG', 'SubMissile', 'SubMissileAA',
+	'FLAK-23-AA', 'FLAK-23-AG', 'PortaTesla', 'ParaBomb',
+];
 
-const s = {
-	container: { padding: '8px 10px', overflow: 'auto', height: '100%' },
-	placeholder: { color: '#6c7086', fontSize: 12, padding: 16 },
-	tabs: { display: 'flex', borderBottom: '1px solid #313244', marginBottom: 8 },
-	tab: { padding: '5px 10px', fontSize: 11, cursor: 'pointer', color: '#6c7086', borderBottom: '2px solid transparent', userSelect: 'none' as const },
-	tabActive: { color: '#cba6f7', borderBottom: '2px solid #cba6f7' },
-	section: { marginBottom: 12 },
-	sectionTitle: { fontSize: 10, fontWeight: 700, color: '#a6adc8', textTransform: 'uppercase' as const, marginBottom: 4, letterSpacing: '0.5px' },
-	row: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: 11, borderBottom: '1px solid #1e1e2e' },
-	label: { color: '#7f849c', minWidth: 70, display: 'flex', alignItems: 'center', gap: 4 },
-	value: { color: '#cdd6f4', textAlign: 'right' as const, maxWidth: '55%', wordBreak: 'break-all' as const, fontSize: 11 },
-	editInput: { background: '#313244', border: '1px solid #45475a', borderRadius: 3, color: '#cdd6f4', fontSize: 11, padding: '1px 5px', textAlign: 'right' as const, width: 70, outline: 'none' },
-	infoBtn: {
-		width: 14, height: 14, borderRadius: '50%', border: '1px solid #45475a', background: 'none',
-		color: '#585b70', fontSize: 9, cursor: 'pointer', display: 'inline-flex',
-		alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontStyle: 'italic' as const,
-	},
-	infoBubble: {
-		background: '#313244', border: '1px solid #45475a', borderRadius: 4, padding: '6px 8px',
-		fontSize: 10, color: '#a6adc8', lineHeight: 1.4, marginTop: 4, marginBottom: 4,
-	},
-	yamlSection: { marginTop: 12, borderTop: '1px solid #313244', paddingTop: 6 },
-	yamlToggle: { fontSize: 11, color: '#6c7086', cursor: 'pointer', userSelect: 'none' as const, display: 'flex', alignItems: 'center', gap: 4 },
-	yamlPre: { background: '#11111b', padding: 6, borderRadius: 4, fontSize: 10, lineHeight: 1.5, overflow: 'auto', maxHeight: 200, color: '#cdd6f4', fontFamily: 'monospace', whiteSpace: 'pre' as const, border: '1px solid #313244', marginTop: 6 },
-	seqTable: { width: '100%', fontSize: 10, borderCollapse: 'collapse' as const },
-	seqTh: { textAlign: 'left' as const, color: '#7f849c', padding: '3px 4px', borderBottom: '1px solid #313244', fontWeight: 600 },
-	seqTd: { padding: '3px 4px', borderBottom: '1px solid #1e1e2e', color: '#cdd6f4' },
+// Rich tooltips with engine details, value ranges, and gameplay impact
+const TIPS: Record<string, string> = {
+	id: 'Internal actor identifier. Used in rules YAML, map scripts, and prerequisites. Must be unique. Convention: uppercase abbreviation (1TNK, V2RL, HPAD).',
+	name: 'Display name shown to players in build menus and tooltips. Defined in fluent localization files (mods/ra/fluent/rules.ftl) as e.g. "actor-1tnk.name = Light Tank".',
+	faction: 'Which faction(s) can build this unit. Determined by prerequisites like ~vehicles.allies or ~vehicles.soviet in the Buildable trait. "Shared" means no faction restriction.',
+	queue: 'Production queue type. Must match a ClassicProductionQueue trait on the player actor. RA queues: Vehicle, Infantry, Ship, Aircraft, Building, Defense.',
+	cost: 'Credits required to build. Also determines build time: BuildTime = Cost / ProductionSpeed. RA vehicles range $500-$2000. Setting to 0 makes the unit free but still requires prerequisites.',
+	buildOrder: 'Position in the build sidebar. Lower numbers appear first (leftmost/topmost). RA ranges: 10 (early units) to 320+ (late-game). Units with the same value appear in rules-file order.',
+	health: 'Total hit points (HP). The unit is destroyed when HP reaches 0. Damage is reduced by armor type. RA vehicles: 10000 (Ranger) to 90000 (Mammoth). RA structures: 8000-200000.',
+	armor: 'Armor class that determines damage multipliers. Each weapon warhead has a "Versus:" table mapping armor types to percentages. e.g. AP rounds do 100% to None, 60% to Light, 40% to Heavy.',
+	speed: 'Movement speed in internal units per tick. Higher = faster. RA range: 28 (MCV) to 164 (fastest). For reference: Ranger=99, Medium Tank=71, Mammoth=43. 0 = immobile.',
+	weapon: 'Primary weapon ID. References a weapon definition in weapons.yaml which specifies damage, range, rate of fire, projectile type, and warhead. Some units have @PRIMARY and @SECONDARY armaments.',
+	sight: 'Vision/reveal range in world distance units (format: XcY where X is cells, Y is subcells). Determines how far the unit reveals fog of war. Typical: 5c0 (infantry) to 8c0 (scout).',
+	turnSpeed: 'Body rotation speed in angle units per tick. Higher = faster turning. RA default: 20 (from ^Vehicle template). Heavy tanks: 8-12, light vehicles: 28-40. Separate from turret turn speed.',
+	imageId: 'Sequence image ID used to look up sprite animations in sequences/*.yaml files. Convention: lowercase actor ID. The engine loads [imageId].shp and related files.',
+	bodyFile: 'SHP sprite file containing the unit\'s in-game appearance. Contains directional frames (facings) and animation frames. Located in bits/ directory or extracted from content .mix archives.',
+	iconFile: 'SHP sprite file for the production sidebar icon. Usually [imageId]icon.shp. Typically a single frame rendered with the "chrome" palette, not the player palette.',
+	facings: 'Number of directional sprite variants. 8 = 45-degree increments (infantry), 16 = 22.5-degree, 32 = 11.25-degree (vehicles). The sprite file contains this many rotations per animation frame.',
 };
 
 type Tab = 'properties' | 'sequences';
@@ -57,14 +39,14 @@ export function PropertyInspector() {
 	const { selectedActor, sequenceImages } = useModStore();
 	const [tab, setTab] = useState<Tab>('properties');
 
-	if (!selectedActor) return <div style={s.placeholder}>Select a unit to inspect</div>;
-
+	if (!selectedActor) return <div style={st.placeholder}>Select a unit to inspect</div>;
 	const seqImage = sequenceImages.get(selectedActor.sequenceImageId);
+
 	return (
-		<div style={s.container}>
-			<div style={s.tabs}>
+		<div style={st.container}>
+			<div style={st.tabs}>
 				{(['properties', 'sequences'] as Tab[]).map(t => (
-					<div key={t} style={{ ...s.tab, ...(tab === t ? s.tabActive : {}) }} onClick={() => setTab(t)}>
+					<div key={t} style={{ ...st.tab, ...(tab === t ? st.tabActive : {}) }} onClick={() => setTab(t)}>
 						{t.charAt(0).toUpperCase() + t.slice(1)}
 					</div>
 				))}
@@ -79,51 +61,46 @@ function PropertiesTab({ actor }: { actor: ActorEntry }) {
 	const [showYaml, setShowYaml] = useState(false);
 	return (
 		<>
-			<div style={s.section}>
-				<div style={s.sectionTitle}>Identity</div>
-				<Row label="ID" value={actor.id} tip={TOOLTIPS.id} />
-				<Row label="Name" value={actor.displayName} tip={TOOLTIPS.name} />
-				<Row label="Faction" value={actor.faction ?? 'Shared'} tip={TOOLTIPS.faction} />
-				<Row label="Queue" value={actor.queue ?? 'N/A'} tip={TOOLTIPS.queue} />
-			</div>
+			<Section title="Identity">
+				<Row label="ID" value={actor.id} tip={TIPS.id} />
+				<Row label="Name" value={actor.displayName} tip={TIPS.name} />
+				<Row label="Faction" value={actor.faction ?? 'Shared'} tip={TIPS.faction} />
+				<Row label="Queue" value={actor.queue ?? 'N/A'} tip={TIPS.queue} />
+			</Section>
 
-			<div style={s.section}>
-				<div style={s.sectionTitle}>Economics</div>
-				<EditRow label="Cost" value={actor.cost !== null ? String(actor.cost) : ''} tip={TOOLTIPS.cost} prefix="$" />
-				<EditRow label="Build Order" value={String(actor.buildPaletteOrder)} tip={TOOLTIPS.buildOrder} />
-			</div>
+			<Section title="Economics">
+				<EditRow label="Cost" value={actor.cost !== null ? String(actor.cost) : ''} tip={TIPS.cost} prefix="$" />
+				<EditRow label="Build Order" value={String(actor.buildPaletteOrder)} tip={TIPS.buildOrder} />
+			</Section>
 
-			<div style={s.section}>
-				<div style={s.sectionTitle}>Combat</div>
-				<EditRow label="Health" value={actor.health !== null ? String(actor.health) : 'N/A'} tip={TOOLTIPS.health} />
-				<Row label="Armor" value={actor.armorType ?? 'N/A'} tip={TOOLTIPS.armor} />
-				<EditRow label="Speed" value={actor.speed !== null ? String(actor.speed) : 'N/A'} tip={TOOLTIPS.speed} />
-				<Row label="Weapon" value={actor.weapon ?? 'None'} tip={TOOLTIPS.weapon} />
-				<Row label="Sight" value={actor.sight ?? 'N/A'} tip={TOOLTIPS.sight} />
-				<EditRow label="Turn Speed" value={actor.turnSpeed !== null ? String(actor.turnSpeed) : 'N/A'} tip={TOOLTIPS.turnSpeed} />
-			</div>
+			<Section title="Combat">
+				<EditRow label="Health" value={actor.health !== null ? String(actor.health) : '-'} tip={TIPS.health} suffix="HP" />
+				<SelectRow label="Armor" value={actor.armorType ?? 'None'} options={ARMOR_TYPES} tip={TIPS.armor} />
+				<EditRow label="Speed" value={actor.speed !== null ? String(actor.speed) : '-'} tip={TIPS.speed} />
+				<SelectRow label="Weapon" value={actor.weapon ?? 'None'} options={['None', ...RA_WEAPONS]} tip={TIPS.weapon} />
+				<Row label="Sight" value={actor.sight ?? '-'} tip={TIPS.sight} />
+				<EditRow label="Turn Speed" value={actor.turnSpeed !== null ? String(actor.turnSpeed) : '20'} tip={TIPS.turnSpeed} placeholder="20 (inherited)" />
+			</Section>
 
-			<div style={s.section}>
-				<div style={s.sectionTitle}>Graphics</div>
-				<Row label="Image ID" value={actor.sequenceImageId} tip={TOOLTIPS.imageId} />
-				<Row label="Body File" value={actor.bodyFilename ?? 'N/A'} tip={TOOLTIPS.bodyFile} />
-				<Row label="Icon File" value={actor.iconFilename ?? 'N/A'} tip={TOOLTIPS.iconFile} />
-				<EditRow label="Facings" value={String(actor.facings)} tip={TOOLTIPS.facings} />
-			</div>
+			<Section title="Graphics">
+				<Row label="Image ID" value={actor.sequenceImageId} tip={TIPS.imageId} />
+				<Row label="Body File" value={actor.bodyFilename ?? 'N/A'} tip={TIPS.bodyFile} />
+				<Row label="Icon File" value={actor.iconFilename ?? 'N/A'} tip={TIPS.iconFile} />
+				<EditRow label="Facings" value={String(actor.facings)} tip={TIPS.facings} />
+			</Section>
 
 			{actor.inheritsFrom.length > 0 && (
-				<div style={s.section}>
-					<div style={s.sectionTitle}>Inherits</div>
+				<Section title="Inherits">
 					{actor.inheritsFrom.map((t: string, i: number) => <Row key={i} label={`[${i}]`} value={t} />)}
-				</div>
+				</Section>
 			)}
 
-			<div style={s.yamlSection}>
-				<div style={s.yamlToggle} onClick={() => setShowYaml(!showYaml)}>
+			<div style={st.yamlSection}>
+				<div style={st.yamlToggle} onClick={() => setShowYaml(!showYaml)}>
 					<span>{showYaml ? '\u25BC' : '\u25B6'}</span> Raw YAML
 				</div>
 				{showYaml && (
-					<pre style={s.yamlPre}>
+					<pre style={st.yamlPre}>
 						{`${actor.id}:\n`}
 						{actor.inheritsFrom.map(t => `\tInherits: ${t}\n`).join('')}
 						{actor.queue ? `\tBuildable:\n\t\tQueue: ${actor.queue}\n\t\tBuildPaletteOrder: ${actor.buildPaletteOrder}\n` : ''}
@@ -140,28 +117,23 @@ function PropertiesTab({ actor }: { actor: ActorEntry }) {
 }
 
 function SequencesTab({ seqImage }: { seqImage: SequenceImage | null }) {
-	if (!seqImage) return <div style={s.placeholder}>No sequence data found</div>;
+	if (!seqImage) return <div style={st.placeholder}>No sequence data found</div>;
 	return (
 		<div>
 			<div style={{ fontSize: 10, color: '#6c7086', marginBottom: 6 }}>
 				Image: {seqImage.id} ({seqImage.sequences.length} sequences)
 			</div>
-			<table style={s.seqTable}>
-				<thead>
-					<tr>
-						<th style={s.seqTh}>Name</th>
-						<th style={s.seqTh}>File</th>
-						<th style={s.seqTh}>Facings</th>
-						<th style={s.seqTh}>Start</th>
-					</tr>
-				</thead>
+			<table style={{ width: '100%', fontSize: 10, borderCollapse: 'collapse' }}>
+				<thead><tr>
+					<th style={st.th}>Name</th><th style={st.th}>File</th><th style={st.th}>Facings</th><th style={st.th}>Start</th>
+				</tr></thead>
 				<tbody>
 					{seqImage.sequences.map((seq: { name: string; filename: string | null; facings: number; start: number }) => (
 						<tr key={seq.name}>
-							<td style={{ ...s.seqTd, color: seq.name === 'icon' ? '#a6e3a1' : '#cdd6f4' }}>{seq.name}</td>
-							<td style={{ ...s.seqTd, fontSize: 9 }}>{seq.filename ?? '-'}</td>
-							<td style={s.seqTd}>{seq.facings}</td>
-							<td style={s.seqTd}>{seq.start}</td>
+							<td style={{ ...st.td, color: seq.name === 'icon' ? '#a6e3a1' : '#cdd6f4' }}>{seq.name}</td>
+							<td style={{ ...st.td, fontSize: 9 }}>{seq.filename ?? '-'}</td>
+							<td style={st.td}>{seq.facings}</td>
+							<td style={st.td}>{seq.start}</td>
 						</tr>
 					))}
 				</tbody>
@@ -170,37 +142,94 @@ function SequencesTab({ seqImage }: { seqImage: SequenceImage | null }) {
 	);
 }
 
-function Row({ label, value, tip }: { label: string; value: string; tip?: string }) {
-	const [showTip, setShowTip] = useState(false);
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+	return (
+		<div style={st.section}>
+			<div style={st.sectionTitle}>{title}</div>
+			{children}
+		</div>
+	);
+}
+
+function InfoIcon({ tip }: { tip: string }) {
+	const [open, setOpen] = useState(false);
 	return (
 		<>
-			<div style={s.row}>
-				<span style={s.label}>
-					{label}
-					{tip && <button style={s.infoBtn} onClick={() => setShowTip(!showTip)}>i</button>}
-				</span>
-				<span style={s.value as React.CSSProperties}>{value}</span>
-			</div>
-			{showTip && tip && <div style={s.infoBubble}>{tip}</div>}
+			<button style={st.infoBtn} onClick={() => setOpen(!open)}>i</button>
+			{open && <div style={st.tipBubble}>{tip}</div>}
 		</>
 	);
 }
 
-function EditRow({ label, value, tip, prefix }: { label: string; value: string; tip?: string; prefix?: string }) {
-	const [showTip, setShowTip] = useState(false);
+function Row({ label, value, tip }: { label: string; value: string; tip?: string }) {
 	return (
-		<>
-			<div style={s.row}>
-				<span style={s.label}>
-					{label}
-					{tip && <button style={s.infoBtn} onClick={() => setShowTip(!showTip)}>i</button>}
-				</span>
-				<div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-					{prefix && <span style={{ color: '#585b70', fontSize: 10 }}>{prefix}</span>}
-					<input style={s.editInput as React.CSSProperties} defaultValue={value} />
-				</div>
+		<div style={{ display: 'flex', flexDirection: 'column' }}>
+			<div style={st.row}>
+				<span style={st.label}>{label}{tip && <InfoIcon tip={tip} />}</span>
+				<span style={st.value as React.CSSProperties}>{value}</span>
 			</div>
-			{showTip && tip && <div style={s.infoBubble}>{tip}</div>}
-		</>
+		</div>
 	);
 }
+
+function EditRow({ label, value, tip, prefix, suffix, placeholder }: {
+	label: string; value: string; tip?: string; prefix?: string; suffix?: string; placeholder?: string;
+}) {
+	return (
+		<div style={{ display: 'flex', flexDirection: 'column' }}>
+			<div style={st.row}>
+				<span style={st.label}>{label}{tip && <InfoIcon tip={tip} />}</span>
+				<div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+					{prefix && <span style={{ color: '#585b70', fontSize: 10 }}>{prefix}</span>}
+					<input style={st.editInput as React.CSSProperties} defaultValue={value} placeholder={placeholder} />
+					{suffix && <span style={{ color: '#585b70', fontSize: 10 }}>{suffix}</span>}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function SelectRow({ label, value, options, tip }: {
+	label: string; value: string; options: string[]; tip?: string;
+}) {
+	return (
+		<div style={{ display: 'flex', flexDirection: 'column' }}>
+			<div style={st.row}>
+				<span style={st.label}>{label}{tip && <InfoIcon tip={tip} />}</span>
+				<select style={st.selectInput as React.CSSProperties} defaultValue={value}>
+					{options.map(o => <option key={o} value={o}>{o}</option>)}
+				</select>
+			</div>
+		</div>
+	);
+}
+
+const st = {
+	container: { padding: '8px 10px', overflow: 'auto', height: '100%' },
+	placeholder: { color: '#6c7086', fontSize: 12, padding: 16 },
+	tabs: { display: 'flex', borderBottom: '1px solid #313244', marginBottom: 8 },
+	tab: { padding: '5px 10px', fontSize: 11, cursor: 'pointer', color: '#6c7086', borderBottom: '2px solid transparent', userSelect: 'none' as const },
+	tabActive: { color: '#cba6f7', borderBottom: '2px solid #cba6f7' },
+	section: { marginBottom: 12 },
+	sectionTitle: { fontSize: 10, fontWeight: 700, color: '#a6adc8', textTransform: 'uppercase' as const, marginBottom: 4, letterSpacing: '0.5px' },
+	row: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: 11, borderBottom: '1px solid #1e1e2e' },
+	label: { color: '#7f849c', minWidth: 65, display: 'flex', alignItems: 'center', gap: 3, fontSize: 11 },
+	value: { color: '#cdd6f4', textAlign: 'right' as const, maxWidth: '55%', wordBreak: 'break-all' as const, fontSize: 11 },
+	editInput: { background: '#313244', border: '1px solid #45475a', borderRadius: 3, color: '#cdd6f4', fontSize: 11, padding: '1px 5px', textAlign: 'right' as const, width: 65, outline: 'none' },
+	selectInput: { background: '#313244', border: '1px solid #45475a', borderRadius: 3, color: '#cdd6f4', fontSize: 10, padding: '1px 3px', outline: 'none', maxWidth: 90 },
+	infoBtn: {
+		width: 13, height: 13, borderRadius: '50%', border: '1px solid #585b70', background: 'none',
+		color: '#585b70', fontSize: 8, cursor: 'pointer', display: 'inline-flex',
+		alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontStyle: 'italic' as const,
+		fontFamily: 'Georgia, serif',
+	},
+	tipBubble: {
+		background: '#313244', border: '1px solid #45475a', borderRadius: 4, padding: '6px 8px',
+		fontSize: 10, color: '#bac2de', lineHeight: 1.5, margin: '4px 0',
+	},
+	yamlSection: { marginTop: 12, borderTop: '1px solid #313244', paddingTop: 6 },
+	yamlToggle: { fontSize: 11, color: '#6c7086', cursor: 'pointer', userSelect: 'none' as const, display: 'flex', alignItems: 'center', gap: 4 },
+	yamlPre: { background: '#11111b', padding: 6, borderRadius: 4, fontSize: 10, lineHeight: 1.5, overflow: 'auto', maxHeight: 200, color: '#cdd6f4', fontFamily: 'monospace', whiteSpace: 'pre' as const, border: '1px solid #313244', marginTop: 6 },
+	th: { textAlign: 'left' as const, color: '#7f849c', padding: '3px 4px', borderBottom: '1px solid #313244', fontWeight: 600 },
+	td: { padding: '3px 4px', borderBottom: '1px solid #1e1e2e', color: '#cdd6f4' },
+};

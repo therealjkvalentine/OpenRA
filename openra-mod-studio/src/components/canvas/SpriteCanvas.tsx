@@ -1,118 +1,48 @@
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import { useModStore } from '../../stores/modStore';
 import { IconGenerator } from '../ai/IconGenerator';
 import { parseShpTD } from '../../lib/sprite/shp-reader';
 import { parsePalFile } from '../../lib/palette/reader';
+import { applyPlayerColorRemap, RA_PRESET_COLORS, RA_DEFAULT_COLOR } from '../../lib/palette/color-remap';
 import type { RGBAColor } from '../../lib/palette/types';
 import type { ShpFile } from '../../lib/sprite/shp-reader';
 
 const SCALE = 3;
-
-// RA player color remap indices
-const REMAP_START = 80;
-const REMAP_END = 95;
-
-const styles = {
-	placeholder: { color: '#6c7086', fontSize: 14, textAlign: 'center' as const },
-	container: {
-		display: 'flex', flexDirection: 'column' as const,
-		alignItems: 'center', gap: 10, padding: 12,
-	},
-	actorName: { fontSize: 18, fontWeight: 700, color: '#cdd6f4' },
-	info: {
-		fontSize: 11, color: '#a6adc8',
-		display: 'flex', gap: 8, flexWrap: 'wrap' as const, justifyContent: 'center',
-	},
-	infoItem: { background: '#313244', padding: '2px 7px', borderRadius: 4 },
-	canvas: {
-		imageRendering: 'pixelated' as const, borderRadius: 4,
-		border: '1px solid #313244',
-		background: 'repeating-conic-gradient(#1e1e2e 0% 25%, #181825 0% 50%) 50% / 16px 16px',
-	},
-	controls: {
-		display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#a6adc8',
-	},
-	btn: {
-		background: '#313244', border: '1px solid #45475a', borderRadius: 3,
-		color: '#cdd6f4', fontSize: 11, padding: '2px 7px', cursor: 'pointer',
-	},
-	frameSlider: { width: 120, accentColor: '#cba6f7' },
-	colorRow: {
-		display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#7f849c',
-	},
-	colorInput: {
-		width: 28, height: 20, border: '1px solid #45475a', borderRadius: 3,
-		cursor: 'pointer', padding: 0, background: 'none',
-	},
-	notFound: { color: '#45475a', fontSize: 12, padding: 16, textAlign: 'center' as const },
-};
-
-/** Generate a 16-color ramp from a base hue */
-function generateColorRamp(hexColor: string): RGBAColor[] {
-	const r = parseInt(hexColor.slice(1, 3), 16);
-	const g = parseInt(hexColor.slice(3, 5), 16);
-	const b = parseInt(hexColor.slice(5, 7), 16);
-	const ramp: RGBAColor[] = [];
-	for (let i = 0; i < 16; i++) {
-		const t = i / 15;
-		// Darken to lighten ramp
-		const factor = 0.3 + t * 1.4;
-		ramp.push([
-			Math.min(255, Math.round(r * factor)),
-			Math.min(255, Math.round(g * factor)),
-			Math.min(255, Math.round(b * factor)),
-			255,
-		]);
-	}
-	return ramp;
-}
 
 export function SpriteCanvas() {
 	const { selectedActor, sequenceImages } = useModStore();
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const [shp, setShp] = useState<ShpFile | null>(null);
 	const [basePalette, setBasePalette] = useState<RGBAColor[] | null>(null);
-	const [playerColor, setPlayerColor] = useState('#b02020');
+	const [playerColor, setPlayerColor] = useState(RA_DEFAULT_COLOR);
+	const [showColorPicker, setShowColorPicker] = useState(false);
 	const [currentFrame, setCurrentFrame] = useState(0);
 	const [playing, setPlaying] = useState(false);
 	const [spriteError, setSpriteError] = useState<string | null>(null);
 
-	// Build effective palette with player color remap
-	const palette = basePalette ? (() => {
-		const pal = [...basePalette];
-		const ramp = generateColorRamp(playerColor);
-		for (let i = 0; i < 16; i++) {
-			pal[REMAP_START + i] = ramp[i];
-		}
-		return pal;
-	})() : null;
+	// Apply engine-accurate player color remap
+	const palette = basePalette ? applyPlayerColorRemap(basePalette, playerColor) : null;
 
 	// Load base palette once
 	useEffect(() => {
-		fetch('/api/palettes/ra')
-			.then(r => r.json())
-			.then(data => {
-				// Prefer temperat.pal from content dir
-				const palName = data.palettes?.find((p: string) => p === 'temperat.pal') ?? data.palettes?.[0];
-				if (palName) return fetch(`/api/palette/ra/${palName}`);
-				return null;
-			})
-			.then(r => r?.arrayBuffer())
-			.then(buf => { if (buf) setBasePalette(parsePalFile(buf)); })
-			.catch(() => {
-				const pal: RGBAColor[] = [];
-				for (let i = 0; i < 256; i++) pal.push([i, i, i, i === 0 ? 0 : 255]);
-				setBasePalette(pal);
-			});
+		fetch('/api/palettes/ra').then(r => r.json()).then(data => {
+			const palName = data.palettes?.find((p: string) => p === 'temperat.pal') ?? data.palettes?.[0];
+			if (palName) return fetch(`/api/palette/ra/${palName}`);
+			return null;
+		}).then(r => r?.arrayBuffer()).then(buf => {
+			if (buf) setBasePalette(parsePalFile(buf));
+		}).catch(() => {
+			const pal: RGBAColor[] = [];
+			for (let i = 0; i < 256; i++) pal.push([i, i, i, i === 0 ? 0 : 255]);
+			setBasePalette(pal);
+		});
 	}, []);
 
-	// Load sprite when actor changes - auto-play
+	// Load sprite on actor change - auto-play
 	useEffect(() => {
 		if (!selectedActor) { setShp(null); return; }
 		const filename = selectedActor.bodyFilename ?? `${selectedActor.sequenceImageId}.shp`;
-		setSpriteError(null);
-		setCurrentFrame(0);
-
+		setSpriteError(null); setCurrentFrame(0);
 		fetch(`/api/mod/ra/sprite/${filename}`)
 			.then(r => { if (!r.ok) throw new Error('not found'); return r.arrayBuffer(); })
 			.then(buf => { setShp(parseShpTD(buf)); setPlaying(true); })
@@ -125,77 +55,101 @@ export function SpriteCanvas() {
 		const frame = shp.frames[currentFrame];
 		if (!frame) return;
 		const canvas = canvasRef.current;
-		canvas.width = frame.width;
-		canvas.height = frame.height;
+		canvas.width = frame.width; canvas.height = frame.height;
 		const ctx = canvas.getContext('2d')!;
 		const imageData = ctx.createImageData(frame.width, frame.height);
-		const pixels = imageData.data;
+		const px = imageData.data;
 		for (let i = 0; i < frame.data.length; i++) {
 			const [r, g, b, a] = palette[frame.data[i]];
-			const off = i * 4;
-			pixels[off] = r; pixels[off + 1] = g; pixels[off + 2] = b; pixels[off + 3] = a;
+			const o = i * 4;
+			px[o] = r; px[o+1] = g; px[o+2] = b; px[o+3] = a;
 		}
 		ctx.putImageData(imageData, 0, 0);
 	}, [shp, palette, currentFrame, playerColor]);
 
-	// Animation loop
+	// Animation: buildings (few frames) run slower
 	useEffect(() => {
 		if (!playing || !shp) return;
+		const frameCount = shp.frames.length;
+		// Buildings typically have very few frames; slow them down
+		const tickMs = frameCount <= 4 ? 500 : frameCount <= 16 ? 200 : 80;
 		const interval = setInterval(() => {
-			setCurrentFrame(f => (f + 1) % shp.frames.length);
-		}, 80);
+			setCurrentFrame(f => (f + 1) % frameCount);
+		}, tickMs);
 		return () => clearInterval(interval);
 	}, [playing, shp]);
 
 	if (!selectedActor) {
-		return <div style={styles.placeholder}>Select a unit from the tree to preview</div>;
+		return <div style={{ color: '#6c7086', fontSize: 14, textAlign: 'center' }}>Select a unit from the tree to preview</div>;
 	}
 
 	const seqImage = sequenceImages.get(selectedActor.sequenceImageId);
 	const sequences = seqImage?.sequences ?? [];
 
 	return (
-		<div style={styles.container}>
-			<div style={styles.actorName}>{selectedActor.displayName}</div>
-			<div style={styles.info}>
-				<span style={styles.infoItem}>{selectedActor.id}</span>
-				{selectedActor.cost !== null && <span style={styles.infoItem}>${selectedActor.cost}</span>}
-				<span style={styles.infoItem}>{selectedActor.facings}f</span>
-				<span style={styles.infoItem}>{sequences.length} seq</span>
-				{selectedActor.health !== null && <span style={styles.infoItem}>HP {selectedActor.health}</span>}
+		<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 12 }}>
+			<div style={{ fontSize: 18, fontWeight: 700, color: '#cdd6f4' }}>{selectedActor.displayName}</div>
+			<div style={{ fontSize: 11, color: '#a6adc8', display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+				<span style={tag}>{selectedActor.id}</span>
+				{selectedActor.cost !== null && <span style={tag}>${selectedActor.cost}</span>}
+				<span style={tag}>{selectedActor.facings}f</span>
+				<span style={tag}>{sequences.length} seq</span>
+				{selectedActor.health !== null && <span style={tag}>HP {selectedActor.health}</span>}
 			</div>
 
 			{shp && (
 				<>
 					<canvas ref={canvasRef} style={{
-						...styles.canvas, width: shp.width * SCALE, height: shp.height * SCALE,
+						imageRendering: 'pixelated', borderRadius: 4, border: '1px solid #313244',
+						background: 'repeating-conic-gradient(#1e1e2e 0% 25%, #181825 0% 50%) 50% / 16px 16px',
+						width: shp.width * SCALE, height: shp.height * SCALE,
 					}} />
-					<div style={styles.controls}>
-						<button style={styles.btn} onClick={() => setCurrentFrame(f => (f - 1 + shp.frames.length) % shp.frames.length)}>&lt;</button>
-						<button style={styles.btn} onClick={() => setPlaying(!playing)}>{playing ? '\u23F8' : '\u25B6'}</button>
-						<button style={styles.btn} onClick={() => setCurrentFrame(f => (f + 1) % shp.frames.length)}>&gt;</button>
+
+					{/* Frame controls - lower contrast progress */}
+					<div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#7f849c' }}>
+						<button style={btn} onClick={() => setCurrentFrame(f => (f - 1 + shp.frames.length) % shp.frames.length)}>&lt;</button>
+						<button style={btn} onClick={() => setPlaying(!playing)}>{playing ? '\u23F8' : '\u25B6'}</button>
+						<button style={btn} onClick={() => setCurrentFrame(f => (f + 1) % shp.frames.length)}>&gt;</button>
 						<input type="range" min={0} max={shp.frames.length - 1} value={currentFrame}
 							onChange={e => { setPlaying(false); setCurrentFrame(parseInt(e.target.value)); }}
-							style={styles.frameSlider} />
-						<span>{currentFrame + 1}/{shp.frames.length}</span>
-						<span style={{ color: '#585b70' }}>{shp.width}x{shp.height}</span>
+							style={{ width: 100, accentColor: '#45475a' }} />
+						<span style={{ color: '#585b70' }}>{currentFrame + 1}/{shp.frames.length}</span>
+						<span style={{ color: '#45475a' }}>{shp.width}x{shp.height}</span>
 					</div>
-					<div style={styles.colorRow}>
+
+					{/* Player color - single swatch that opens picker */}
+					<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#7f849c', position: 'relative' }}>
 						<span>Player Color</span>
-						<input type="color" value={playerColor} onChange={e => setPlayerColor(e.target.value)}
-							style={styles.colorInput} />
-						{['#b02020', '#2040b0', '#20a020', '#b0a020', '#b06020', '#8020b0'].map(c => (
-							<div key={c} onClick={() => setPlayerColor(c)} style={{
-								width: 14, height: 14, borderRadius: 2, background: c, cursor: 'pointer',
-								border: playerColor === c ? '2px solid #cdd6f4' : '1px solid #45475a',
-							}} />
-						))}
+						<div onClick={() => setShowColorPicker(!showColorPicker)} style={{
+							width: 22, height: 22, borderRadius: 3, background: `#${playerColor}`,
+							border: '2px solid #45475a', cursor: 'pointer',
+						}} />
+						{showColorPicker && (
+							<div style={{
+								position: 'absolute', top: 30, left: 0, zIndex: 100,
+								background: '#1e1e2e', border: '1px solid #45475a', borderRadius: 6,
+								padding: 8, display: 'flex', flexDirection: 'column', gap: 6,
+								boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+							}}>
+								<div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+									{RA_PRESET_COLORS.map(c => (
+										<div key={c} onClick={() => { setPlayerColor(c); setShowColorPicker(false); }} style={{
+											width: 28, height: 28, borderRadius: 3, background: `#${c}`, cursor: 'pointer',
+											border: playerColor === c ? '2px solid #cdd6f4' : '1px solid #45475a',
+										}} />
+									))}
+								</div>
+								<input type="color" value={`#${playerColor}`}
+									onChange={e => setPlayerColor(e.target.value.slice(1))}
+									style={{ width: '100%', height: 28, border: 'none', cursor: 'pointer' }} />
+							</div>
+						)}
 					</div>
 				</>
 			)}
 
 			{spriteError && (
-				<div style={styles.notFound as React.CSSProperties}>
+				<div style={{ color: '#45475a', fontSize: 12, padding: 16, textAlign: 'center' }}>
 					{spriteError} not found in bits/ or content archives.
 				</div>
 			)}
@@ -204,3 +158,9 @@ export function SpriteCanvas() {
 		</div>
 	);
 }
+
+const tag = { background: '#313244', padding: '2px 7px', borderRadius: 4, fontSize: 11 } as const;
+const btn = {
+	background: '#313244', border: '1px solid #45475a', borderRadius: 3,
+	color: '#cdd6f4', fontSize: 11, padding: '2px 7px', cursor: 'pointer',
+} as const;
