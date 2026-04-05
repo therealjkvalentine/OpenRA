@@ -2,13 +2,36 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { exec } from 'child_process';
+import { loadMixArchives, MixArchive } from './mix-reader.js';
 
 const app = express();
 const PORT = 3001;
 
-// The repo root is two levels up from openra-mod-studio/server/
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..');
+
+// Detect OpenRA content directory
+function getContentDir(modId: string): string {
+	if (process.platform === 'darwin') {
+		return path.join(os.homedir(), 'Library', 'Application Support', 'OpenRA', 'Content', modId, 'v2');
+	} else if (process.platform === 'win32') {
+		return path.join(process.env.APPDATA ?? '', 'OpenRA', 'Content', modId, 'v2');
+	}
+	return path.join(os.homedir(), '.openra', 'Content', modId, 'v2');
+}
+
+// Cache loaded MIX archives per mod
+const mixCache = new Map<string, MixArchive[]>();
+function getMixArchives(modId: string): MixArchive[] {
+	if (mixCache.has(modId)) return mixCache.get(modId)!;
+	const contentDir = getContentDir(modId);
+	console.log(`Loading MIX archives from: ${contentDir}`);
+	const archives = loadMixArchives(contentDir);
+	console.log(`Loaded ${archives.length} MIX archives (${archives.reduce((s, a) => s + a.entryCount, 0)} total entries)`);
+	mixCache.set(modId, archives);
+	return archives;
+}
 
 app.use(cors());
 app.use(express.json());
@@ -17,7 +40,6 @@ app.get('/api/health', (_req, res) => {
 	res.json({ ok: true, repoRoot: REPO_ROOT });
 });
 
-// Serve mod manifest
 app.get('/api/mod/:modId/manifest', (req, res) => {
 	const filePath = path.join(REPO_ROOT, 'mods', req.params.modId, 'mod.yaml');
 	if (!fs.existsSync(filePath)) {
@@ -27,12 +49,10 @@ app.get('/api/mod/:modId/manifest', (req, res) => {
 	res.type('text/plain').send(fs.readFileSync(filePath, 'utf-8'));
 });
 
-// Serve any file under a mod directory
 app.get('/api/mod/:modId/file/*', (req, res) => {
 	const relativePath = (req.params as unknown as Record<string, string>)[0];
 	const filePath = path.join(REPO_ROOT, 'mods', req.params.modId, relativePath);
 
-	// Prevent path traversal
 	const resolved = path.resolve(filePath);
 	const modDir = path.resolve(REPO_ROOT, 'mods', req.params.modId);
 	if (!resolved.startsWith(modDir)) {
@@ -41,7 +61,6 @@ app.get('/api/mod/:modId/file/*', (req, res) => {
 	}
 
 	if (!fs.existsSync(filePath)) {
-		// Try in common mod
 		const commonPath = path.join(REPO_ROOT, 'mods', 'common', relativePath);
 		if (fs.existsSync(commonPath)) {
 			res.type('text/plain').send(fs.readFileSync(commonPath, 'utf-8'));
@@ -54,7 +73,6 @@ app.get('/api/mod/:modId/file/*', (req, res) => {
 	res.type('text/plain').send(fs.readFileSync(filePath, 'utf-8'));
 });
 
-// List files in a mod directory (e.g., bits/)
 app.get('/api/mod/:modId/files/:dir', (req, res) => {
 	const dirPath = path.join(REPO_ROOT, 'mods', req.params.modId, req.params.dir);
 	if (!fs.existsSync(dirPath)) {
@@ -67,17 +85,19 @@ app.get('/api/mod/:modId/files/:dir', (req, res) => {
 	res.json({ files });
 });
 
-// Serve palette files (binary)
+// Serve palette files - check content dir, maps, bits
 app.get('/api/palette/:modId/*', (req, res) => {
 	const palPath = (req.params as unknown as Record<string, string>)[0];
-	// Search in mod maps and bits directories for .pal files
+	const modId = req.params.modId;
+
+	// Search on disk first
 	const searchPaths = [
-		path.join(REPO_ROOT, 'mods', req.params.modId, palPath),
-		path.join(REPO_ROOT, 'mods', req.params.modId, 'bits', palPath),
+		path.join(REPO_ROOT, 'mods', modId, palPath),
+		path.join(REPO_ROOT, 'mods', modId, 'bits', palPath),
+		path.join(getContentDir(modId), palPath),
 	];
 
-	// Also search recursively in maps for palette files
-	const mapsDir = path.join(REPO_ROOT, 'mods', req.params.modId, 'maps');
+	const mapsDir = path.join(REPO_ROOT, 'mods', modId, 'maps');
 	if (fs.existsSync(mapsDir)) {
 		for (const mapDir of fs.readdirSync(mapsDir)) {
 			searchPaths.push(path.join(mapsDir, mapDir, palPath));
@@ -91,13 +111,35 @@ app.get('/api/palette/:modId/*', (req, res) => {
 		}
 	}
 
+	// Try extracting from MIX archives
+	const archives = getMixArchives(modId);
+	for (const archive of archives) {
+		const data = archive.extract(palPath);
+		if (data) {
+			res.type('application/octet-stream').send(data);
+			return;
+		}
+	}
+
 	res.status(404).json({ error: `Palette not found: ${palPath}` });
 });
 
-// List available palettes
 app.get('/api/palettes/:modId', (req, res) => {
 	const palettes: string[] = [];
-	const mapsDir = path.join(REPO_ROOT, 'mods', req.params.modId, 'maps');
+	const modId = req.params.modId;
+
+	// Check content dir for .pal files
+	const contentDir = getContentDir(modId);
+	if (fs.existsSync(contentDir)) {
+		for (const file of fs.readdirSync(contentDir)) {
+			if (file.endsWith('.pal')) {
+				palettes.push(file);
+			}
+		}
+	}
+
+	// Check maps for .pal files
+	const mapsDir = path.join(REPO_ROOT, 'mods', modId, 'maps');
 	if (fs.existsSync(mapsDir)) {
 		for (const mapDir of fs.readdirSync(mapsDir)) {
 			const mapPath = path.join(mapsDir, mapDir);
@@ -110,21 +152,36 @@ app.get('/api/palettes/:modId', (req, res) => {
 			}
 		}
 	}
-	res.json({ palettes });
+
+	res.json({ palettes, contentDir });
 });
 
-// Serve raw sprite file from bits/ directory
+// Serve sprite files - check bits/, then MIX archives
 app.get('/api/mod/:modId/sprite/*', (req, res) => {
 	const spritePath = (req.params as unknown as Record<string, string>)[0];
-	const filePath = path.join(REPO_ROOT, 'mods', req.params.modId, 'bits', spritePath);
+	const modId = req.params.modId;
+
+	// Check bits/ directory first
+	const filePath = path.join(REPO_ROOT, 'mods', modId, 'bits', spritePath);
 	if (fs.existsSync(filePath)) {
 		res.type('application/octet-stream').send(fs.readFileSync(filePath));
 		return;
 	}
+
+	// Search MIX archives
+	const archives = getMixArchives(modId);
+	for (const archive of archives) {
+		const data = archive.extract(spritePath);
+		if (data) {
+			res.type('application/octet-stream').send(data);
+			return;
+		}
+	}
+
 	res.status(404).json({ error: `Sprite not found: ${spritePath}` });
 });
 
-// Open a mod folder in the system file manager
+// Open mod folder in file manager
 app.post('/api/mod/:modId/open', (req, res) => {
 	const modDir = path.join(REPO_ROOT, 'mods', req.params.modId);
 	if (!fs.existsSync(modDir)) {
@@ -141,4 +198,5 @@ app.post('/api/mod/:modId/open', (req, res) => {
 app.listen(PORT, () => {
 	console.log(`OpenRA Mod Studio server running on http://localhost:${PORT}`);
 	console.log(`Repo root: ${REPO_ROOT}`);
+	console.log(`Content dir (ra): ${getContentDir('ra')}`);
 });
