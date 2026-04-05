@@ -20,8 +20,10 @@ export function SpriteCanvas() {
 	const [playing, setPlaying] = useState(false);
 	const [spriteError, setSpriteError] = useState<string | null>(null);
 
-	// Apply engine-accurate player color remap
-	const palette = basePalette ? applyPlayerColorRemap(basePalette, playerColor) : null;
+	// Apply engine-accurate player color remap (empty string = no remap, show original gold)
+	const palette = basePalette
+		? (playerColor ? applyPlayerColorRemap(basePalette, playerColor) : basePalette)
+		: null;
 
 	// Load base palette once
 	useEffect(() => {
@@ -121,27 +123,36 @@ export function SpriteCanvas() {
 					<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#7f849c', position: 'relative' }}>
 						<span>Player Color</span>
 						<div onClick={() => setShowColorPicker(!showColorPicker)} style={{
-							width: 22, height: 22, borderRadius: 3, background: `#${playerColor}`,
+							width: 22, height: 22, borderRadius: 3,
+							background: playerColor ? `#${playerColor}` : 'linear-gradient(135deg, #f7d779, #927541)',
 							border: '2px solid #45475a', cursor: 'pointer',
 						}} />
+						<span style={{ fontSize: 10, color: '#585b70' }}>{playerColor ? `#${playerColor}` : 'Original'}</span>
 						{showColorPicker && (
 							<div style={{
 								position: 'absolute', top: 30, left: 0, zIndex: 100,
-								background: '#1e1e2e', border: '1px solid #45475a', borderRadius: 6,
+								background: '#2a2e28', border: '1px solid #4a4e42', borderRadius: 6,
 								padding: 8, display: 'flex', flexDirection: 'column', gap: 6,
 								boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
 							}}>
-								<div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+								{/* Original (no remap) */}
+								<div onClick={() => { setPlayerColor(''); setShowColorPicker(false); }} style={{
+									padding: '4px 8px', borderRadius: 3, cursor: 'pointer', fontSize: 10,
+									background: playerColor === '' ? '#4a4e42' : 'transparent', color: '#c8c4b8',
+								}}>
+									Original (no remap)
+								</div>
+								<div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 3 }}>
 									{RA_PRESET_COLORS.map(c => (
 										<div key={c} onClick={() => { setPlayerColor(c); setShowColorPicker(false); }} style={{
-											width: 28, height: 28, borderRadius: 3, background: `#${c}`, cursor: 'pointer',
-											border: playerColor === c ? '2px solid #cdd6f4' : '1px solid #45475a',
+											width: 26, height: 26, borderRadius: 3, background: `#${c}`, cursor: 'pointer',
+											border: playerColor === c ? '2px solid #c8c4b8' : '1px solid #4a4e42',
 										}} />
 									))}
 								</div>
-								<input type="color" value={`#${playerColor}`}
+								<input type="color" value={`#${playerColor || 'f7d779'}`}
 									onChange={e => setPlayerColor(e.target.value.slice(1))}
-									style={{ width: '100%', height: 28, border: 'none', cursor: 'pointer' }} />
+									style={{ width: '100%', height: 24, border: 'none', cursor: 'pointer', borderRadius: 3 }} />
 							</div>
 						)}
 					</div>

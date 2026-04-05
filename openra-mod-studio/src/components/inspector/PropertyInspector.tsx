@@ -27,6 +27,8 @@ const TIPS: Record<string, string> = {
 	weapon: 'Primary weapon ID. References a weapon definition in weapons.yaml which specifies damage, range, rate of fire, projectile type, and warhead. Some units have @PRIMARY and @SECONDARY armaments.',
 	sight: 'Vision/reveal range in world distance units (format: XcY where X is cells, Y is subcells). Determines how far the unit reveals fog of war. Typical: 5c0 (infantry) to 8c0 (scout).',
 	turnSpeed: 'Body rotation speed in angle units per tick. Higher = faster turning. RA default: 20 (from ^Vehicle template). Heavy tanks: 8-12, light vehicles: 28-40. Separate from turret turn speed.',
+	turretTurnSpeed: 'Turret rotation speed, separate from body turn speed. Allows the turret to track targets independently. RA range: 5 (slow turrets) to 28 (fast). Units without turrets (e.g. rocket launchers) don\'t have this.',
+	weaponSecondary: 'Secondary weapon ID (Armament@SECONDARY). Some units have dual weapons - e.g. Mammoth Tank has 120mm cannon + MammothTusk missiles.',
 	imageId: 'Sequence image ID used to look up sprite animations in sequences/*.yaml files. Convention: lowercase actor ID. The engine loads [imageId].shp and related files.',
 	bodyFile: 'SHP sprite file containing the unit\'s in-game appearance. Contains directional frames (facings) and animation frames. Located in bits/ directory or extracted from content .mix archives.',
 	iconFile: 'SHP sprite file for the production sidebar icon. Usually [imageId]icon.shp. Typically a single frame rendered with the "chrome" palette, not the player palette.',
@@ -78,8 +80,10 @@ function PropertiesTab({ actor }: { actor: ActorEntry }) {
 				<SelectRow label="Armor" value={actor.armorType ?? 'None'} options={ARMOR_TYPES} tip={TIPS.armor} />
 				<EditRow label="Speed" value={actor.speed !== null ? String(actor.speed) : '-'} tip={TIPS.speed} />
 				<SelectRow label="Weapon" value={actor.weapon ?? 'None'} options={['None', ...RA_WEAPONS]} tip={TIPS.weapon} />
+				{actor.weaponSecondary && <Row label="Weapon 2" value={actor.weaponSecondary} tip={TIPS.weaponSecondary} />}
 				<Row label="Sight" value={actor.sight ?? '-'} tip={TIPS.sight} />
-				<EditRow label="Turn Speed" value={actor.turnSpeed !== null ? String(actor.turnSpeed) : '20'} tip={TIPS.turnSpeed} placeholder="20 (inherited)" />
+				<EditRow label="Turn Spd" value={actor.turnSpeed !== null ? String(actor.turnSpeed) : '20'} tip={TIPS.turnSpeed} placeholder="20 (inherited)" />
+				{actor.turretTurnSpeed !== null && <EditRow label="Turret Spd" value={String(actor.turretTurnSpeed)} tip={TIPS.turretTurnSpeed} />}
 			</Section>
 
 			<Section title="Graphics">
@@ -152,12 +156,21 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function InfoIcon({ tip }: { tip: string }) {
-	const [open, setOpen] = useState(false);
+	const [show, setShow] = useState(false);
 	return (
-		<>
-			<button style={st.infoBtn} onClick={() => setOpen(!open)}>i</button>
-			{open && <div style={st.tipBubble}>{tip}</div>}
-		</>
+		<span style={{ position: 'relative', display: 'inline-flex' }}
+			onMouseEnter={() => setShow(true)} onMouseLeave={() => setShow(false)}>
+			<span style={st.infoBtn}>i</span>
+			{show && (
+				<div style={{
+					position: 'absolute', bottom: '100%', left: -8, marginBottom: 6, zIndex: 200,
+					background: '#353930', border: '1px solid #4a4e42', borderRadius: 4,
+					padding: '8px 10px', fontSize: 10, color: '#c8c4b8', lineHeight: 1.5,
+					width: 220, boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
+					pointerEvents: 'none',
+				}}>{tip}</div>
+			)}
+		</span>
 	);
 }
 
@@ -223,10 +236,7 @@ const st = {
 		alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontStyle: 'italic' as const,
 		fontFamily: 'Georgia, serif',
 	},
-	tipBubble: {
-		background: '#313244', border: '1px solid #45475a', borderRadius: 4, padding: '6px 8px',
-		fontSize: 10, color: '#bac2de', lineHeight: 1.5, margin: '4px 0',
-	},
+	// tipBubble now rendered inline in InfoIcon
 	yamlSection: { marginTop: 12, borderTop: '1px solid #313244', paddingTop: 6 },
 	yamlToggle: { fontSize: 11, color: '#6c7086', cursor: 'pointer', userSelect: 'none' as const, display: 'flex', alignItems: 'center', gap: 4 },
 	yamlPre: { background: '#11111b', padding: 6, borderRadius: 4, fontSize: 10, lineHeight: 1.5, overflow: 'auto', maxHeight: 200, color: '#cdd6f4', fontFamily: 'monospace', whiteSpace: 'pre' as const, border: '1px solid #313244', marginTop: 6 },

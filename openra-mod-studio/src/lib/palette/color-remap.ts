@@ -122,4 +122,5 @@ export const RA_PRESET_COLORS = [
 	'F861A4', 'C718F2', '79CEF2', '2F86F2',
 ];
 
-export const RA_DEFAULT_COLOR = '391D1D';
+/** Use empty string to indicate "no remap" (show original palette colors) */
+export const RA_DEFAULT_COLOR = '';

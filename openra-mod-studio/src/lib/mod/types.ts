@@ -54,8 +54,10 @@ export interface ActorEntry {
 	armorType: string | null;
 	speed: number | null;
 	weapon: string | null;
+	weaponSecondary: string | null;
 	sight: string | null;
 	turnSpeed: number | null;
+	turretTurnSpeed: number | null;
 }
 
 export interface FactionGroup {

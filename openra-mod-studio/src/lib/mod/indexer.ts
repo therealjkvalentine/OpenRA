@@ -50,15 +50,19 @@ export function buildModIndex(
 		const healthTrait = actor.traits['Health'];
 		const armorTrait = actor.traits['Armor'];
 		const mobileTrait = actor.traits['Mobile'];
-		const armamentTrait = actor.traits['Armament'] ?? actor.traits['Armament@PRIMARY'];
+		const armamentPrimary = actor.traits['Armament'] ?? actor.traits['Armament@PRIMARY'];
+		const armamentSecondary = actor.traits['Armament@SECONDARY'];
 		const revealsTrait = actor.traits['RevealsShroud'];
+		const turretedTrait = actor.traits['Turreted'];
 
 		const healthVal = healthTrait ? getVal(healthTrait, 'HP') : null;
 		const armorType = armorTrait ? getVal(armorTrait, 'Type') : null;
 		const speed = mobileTrait ? getVal(mobileTrait, 'Speed') : null;
-		const weapon = armamentTrait ? getVal(armamentTrait, 'Weapon') : null;
+		const weapon = armamentPrimary ? getVal(armamentPrimary, 'Weapon') : null;
+		const weaponSecondary = armamentSecondary ? getVal(armamentSecondary, 'Weapon') : null;
 		const sight = revealsTrait ? getVal(revealsTrait, 'Range') : null;
 		const turnSpeed = mobileTrait ? getVal(mobileTrait, 'TurnSpeed') : null;
+		const turretTurnSpeed = turretedTrait ? getVal(turretedTrait, 'TurnSpeed') : null;
 
 		entries.push({
 			id: actor.id,
@@ -77,8 +81,10 @@ export function buildModIndex(
 			armorType,
 			speed: speed ? parseInt(speed, 10) || null : null,
 			weapon,
+			weaponSecondary: weaponSecondary ?? null,
 			sight,
 			turnSpeed: turnSpeed ? parseInt(turnSpeed, 10) || null : null,
+			turretTurnSpeed: turretTurnSpeed ? parseInt(turretTurnSpeed, 10) || null : null,
 		});
 	}
 

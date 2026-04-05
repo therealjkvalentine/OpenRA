@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { decryptMixHeader } from './blowfish.js';
 
 /**
  * MIX file reader for Westwood C&C / Red Alert archives.
@@ -98,8 +99,23 @@ function parseMixHeader(buf: Buffer): MixIndex {
 	}
 
 	if (isEncrypted) {
-		// Skip encrypted MIX files for now - they need Blowfish decryption
-		return { entries: new Map(), dataStart: 0, buffer: buf };
+		try {
+			const { headerData, headerEnd } = decryptMixHeader(buf, 4);
+			const numFiles = headerData.readUInt16LE(0);
+			const _dataSize = headerData.readUInt32LE(2);
+			const entries = new Map<number, MixEntry>();
+			let off = 6;
+			for (let i = 0; i < numFiles; i++) {
+				const hash = headerData.readUInt32LE(off); off += 4;
+				const entryOffset = headerData.readUInt32LE(off); off += 4;
+				const length = headerData.readUInt32LE(off); off += 4;
+				entries.set(hash, { hash, offset: entryOffset, length });
+			}
+			return { entries, dataStart: headerEnd, buffer: buf };
+		} catch (e) {
+			console.warn('Failed to decrypt MIX header:', e);
+			return { entries: new Map(), dataStart: 0, buffer: buf };
+		}
 	}
 
 	// Parse header
@@ -165,14 +181,24 @@ export class MixArchive {
 export function loadMixArchives(contentDir: string): MixArchive[] {
 	if (!fs.existsSync(contentDir)) return [];
 	const archives: MixArchive[] = [];
-	for (const file of fs.readdirSync(contentDir)) {
-		if (file.endsWith('.mix')) {
-			try {
-				archives.push(new MixArchive(path.join(contentDir, file)));
-			} catch (e) {
-				console.warn(`Failed to load ${file}:`, e);
+
+	// Load from content dir and all subdirectories (e.g., expand/)
+	function scanDir(dir: string) {
+		if (!fs.existsSync(dir)) return;
+		for (const file of fs.readdirSync(dir)) {
+			const fullPath = path.join(dir, file);
+			if (file.endsWith('.mix')) {
+				try {
+					archives.push(new MixArchive(fullPath));
+				} catch (e) {
+					console.warn(`Failed to load ${file}:`, e);
+				}
+			} else if (fs.statSync(fullPath).isDirectory()) {
+				scanDir(fullPath);
 			}
 		}
 	}
+
+	scanDir(contentDir);
 	return archives;
 }
