@@ -40,6 +40,10 @@ ActorName:
 
 Inheritance via `Inherits:`, removal via `-TraitName:`, override by redefining.
 
+## Sprite Frame Ordering (vehicles with facings)
+
+Vehicle sequences use `Facings: 32` + `UseClassicFacings: True`. The 32 frames follow a **non-linear** counter-clockwise layout (N, NW, W, SW, S, SE, E, NE) with uneven distribution per direction. See `OpenRA.Mods.Cnc/CLAUDE.md` for the exact frame mapping and `Util.cs` for the lookup table. This is critical when generating new vehicle sprites — uniform groups-of-4 will produce wrong facings for diagonals.
+
 ## Key Files
 - `mod.yaml` — mod manifest: metadata, filesystem mounts, package formats, content lists
 - `rules/defaults.yaml` — base actor templates (^Infantry, ^Vehicle, ^Building, etc.)
