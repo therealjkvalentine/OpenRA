@@ -40,6 +40,7 @@ FileSystem: ContentInstallerFileSystem
 		# Below are mod-provided (system) packages that need to be loaded after the content packages so they can override content assets.
 		ra|bits
 		ra|bits/desert
+		ra-jv|bits
 	RequiredContentFiles:
 		content|expand/chrotnk1.aud
 		content|expand/fixit1.aud
@@ -70,6 +71,7 @@ FileSystem: ContentInstallerFileSystem
 MapFolders:
 	ra|maps: System
 	~^SupportDir|maps/ra/{DEV_VERSION}: User
+	~^SupportDir|maps/ra-jv/{DEV_VERSION}: User
 
 Rules:
 	ra|rules/misc.yaml

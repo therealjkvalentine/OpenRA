@@ -16,7 +16,8 @@ mcvhusk:
 truk:
 	idle:
 		Filename: expo.shp
-		Facings: 8
+		Facings: 32
+		UseClassicFacings: True
 	icon:
 		Filename: expoicon.shp
 
