@@ -1,7 +1,9 @@
 import { useRef, useEffect, useState } from 'react';
 import { useModStore } from '../../stores/modStore';
 import { IconGenerator } from '../ai/IconGenerator';
+import { SpriteEditor } from './SpriteEditor';
 import { parseShpTD } from '../../lib/sprite/shp-reader';
+import { encodeShpTD } from '../../lib/sprite/shp-writer';
 import { parsePalFile } from '../../lib/palette/reader';
 import { applyPlayerColorRemap, RA_PRESET_COLORS, RA_DEFAULT_COLOR } from '../../lib/palette/color-remap';
 import type { RGBAColor } from '../../lib/palette/types';
@@ -21,6 +23,10 @@ export function SpriteCanvas() {
 	const [playing, setPlaying] = useState(false);
 	const [spriteError, setSpriteError] = useState<string | null>(null);
 	const [activeSeqName, setActiveSeqName] = useState('idle');
+	const [editMode, setEditMode] = useState(false);
+	const [editedFrames, setEditedFrames] = useState<Map<number, Uint8Array>>(new Map());
+	const [saving, setSaving] = useState(false);
+	const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
 	const palette = basePalette
 		? (playerColor ? applyPlayerColorRemap(basePalette, playerColor) : basePalette)
@@ -51,6 +57,7 @@ export function SpriteCanvas() {
 	useEffect(() => {
 		if (!selectedActor || !seqImage) { setSprites(new Map()); return; }
 		setSpriteError(null); setCurrentFrame(0); setActiveSeqName('idle');
+		setEditMode(false); setEditedFrames(new Map()); setSaveMsg(null);
 
 		// Collect unique filenames across all sequences
 		const filenames = new Set<string>();
@@ -113,9 +120,12 @@ export function SpriteCanvas() {
 		const bodyFrameIdx = bodyStart + (currentFrame % Math.max(1, bodyFrameCount));
 		const bodyFrame = bodyShp.frames[Math.min(bodyFrameIdx, bodyShp.frames.length - 1)];
 
-		if (bodyFrame) {
-			for (let i = 0; i < bodyFrame.data.length; i++) {
-				const [r, g, b, a] = palette[bodyFrame.data[i]];
+		// Use edited frame data if available, otherwise original
+		const bodyPixels = editedFrames.get(bodyFrameIdx) ?? bodyFrame?.data;
+
+		if (bodyPixels) {
+			for (let i = 0; i < bodyPixels.length; i++) {
+				const [r, g, b, a] = palette[bodyPixels[i]];
 				const o = i * 4;
 				px[o] = r; px[o+1] = g; px[o+2] = b; px[o+3] = a;
 			}
@@ -147,7 +157,7 @@ export function SpriteCanvas() {
 		}
 
 		ctx.putImageData(imageData, 0, 0);
-	}, [sprites, palette, currentFrame, playerColor, activeSeq, activeSeqName, turretSeq]);
+	}, [sprites, palette, currentFrame, playerColor, activeSeq, activeSeqName, turretSeq, editedFrames]);
 
 	// Animation timing
 	useEffect(() => {
@@ -172,6 +182,75 @@ export function SpriteCanvas() {
 	const bodyFile = activeSeq?.filename ?? `${selectedActor.sequenceImageId}.shp`;
 	const bodyShp = sprites.get(bodyFile ?? '');
 	const frameCount = activeSeq && bodyShp ? calcFrameCount(activeSeq, bodyShp) : 0;
+
+	// Calculate actual frame index for edit mode
+	const bodyStart = activeSeq?.start ?? 0;
+	const editFrameIdx = bodyStart + (currentFrame % Math.max(1, frameCount));
+	const editFrameData = bodyShp
+		? (editedFrames.get(editFrameIdx) ?? bodyShp.frames[Math.min(editFrameIdx, bodyShp.frames.length - 1)]?.data)
+		: null;
+
+	const handleEditClose = (edited: Uint8Array | null) => {
+		if (edited) {
+			setEditedFrames(prev => {
+				const next = new Map(prev);
+				next.set(editFrameIdx, edited);
+				return next;
+			});
+		}
+		setEditMode(false);
+	};
+
+	const handleSaveShp = async () => {
+		if (!bodyShp || editedFrames.size === 0) return;
+		setSaving(true); setSaveMsg(null);
+		try {
+			// Build complete frame array with edits merged in
+			const allFrames = bodyShp.frames.map((frame, idx) =>
+				editedFrames.get(idx) ?? frame.data
+			);
+			const shpBuffer = encodeShpTD(bodyShp.width, bodyShp.height, allFrames);
+			const res = await fetch(`/api/mod/ra/sprite/${bodyFile}`, {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/octet-stream' },
+				body: shpBuffer,
+			});
+			if (res.ok) {
+				const data = await res.json();
+				setSaveMsg(`Saved ${data.path} (${data.bytes} bytes)`);
+				setEditedFrames(new Map()); // Clear edits after save
+			} else {
+				const err = await res.json().catch(() => ({ error: res.statusText }));
+				setSaveMsg(`Save failed: ${err.error}`);
+			}
+		} catch (err) {
+			setSaveMsg(`Save failed: ${err}`);
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	// Edit mode: show sprite editor
+	if (editMode && palette && editFrameData && bodyShp) {
+		return (
+			<div style={{
+				display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
+				padding: 12, overflowY: 'auto', maxHeight: '100%', width: '100%',
+			}}>
+				<div style={{ fontSize: 18, fontWeight: 700, color: '#e8dcc8' }}>{selectedActor.displayName}</div>
+				<div style={{ fontSize: 11, color: '#a89880' }}>
+					<span style={tag}>Frame {currentFrame + 1}/{frameCount}</span>
+				</div>
+				<SpriteEditor
+					frameData={editFrameData}
+					width={bodyShp.width}
+					height={bodyShp.height}
+					palette={palette}
+					onClose={handleEditClose}
+				/>
+			</div>
+		);
+	}
 
 	return (
 		<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 12 }}>
@@ -218,7 +297,25 @@ export function SpriteCanvas() {
 							style={{ width: 100, accentColor: '#6b3030' }} />
 						<span style={{ color: '#6b5a48' }}>{currentFrame + 1}/{frameCount}</span>
 						<span style={{ color: '#4a3e30' }}>{bodyShp.width}x{bodyShp.height}</span>
+						{palette && (
+							<button style={{ ...btn, background: '#2a3040', borderColor: '#3a4a6a', color: '#a8c0d8' }}
+								onClick={() => { setPlaying(false); setEditMode(true); }}>
+								Edit
+							</button>
+						)}
 					</div>
+
+					{/* Save / status bar */}
+					{editedFrames.size > 0 && (
+						<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
+							<span style={{ color: '#d4a843' }}>{editedFrames.size} frame{editedFrames.size > 1 ? 's' : ''} edited</span>
+							<button onClick={handleSaveShp} disabled={saving}
+								style={{ ...btn, background: '#2a4a2a', borderColor: '#3a6a3a', color: '#a8d8a8', opacity: saving ? 0.5 : 1 }}>
+								{saving ? 'Saving...' : 'Save SHP'}
+							</button>
+							{saveMsg && <span style={{ color: saveMsg.startsWith('Saved') ? '#a8d8a8' : '#f38b8b', fontSize: 10 }}>{saveMsg}</span>}
+						</div>
+					)}
 
 					<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#8a7e6b', position: 'relative' }}>
 						<span>Player Color</span>

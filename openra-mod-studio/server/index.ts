@@ -183,6 +183,33 @@ app.get('/api/mod/:modId/sprite/*', (req, res) => {
 	res.status(404).json({ error: `Sprite not found: ${spritePath}` });
 });
 
+// Save sprite file to bits/ directory
+app.put('/api/mod/:modId/sprite/*', express.raw({ type: 'application/octet-stream', limit: '2mb' }), (req, res) => {
+	const spritePath = (req.params as unknown as Record<string, string>)[0];
+	const modId = req.params.modId;
+
+	// Validate: only allow saving to bits/ within the mod directory
+	const bitsDir = path.join(REPO_ROOT, 'mods', modId, 'bits');
+	const filePath = path.join(bitsDir, spritePath);
+	const resolved = path.resolve(filePath);
+	if (!resolved.startsWith(path.resolve(bitsDir))) {
+		res.status(403).json({ error: 'Path traversal not allowed' });
+		return;
+	}
+
+	// Create bits/ directory if needed
+	const fileDir = path.dirname(filePath);
+	if (!fs.existsSync(fileDir)) {
+		fs.mkdirSync(fileDir, { recursive: true });
+	}
+
+	const data = req.body as Buffer;
+	fs.writeFileSync(filePath, data);
+	const relPath = `mods/${modId}/bits/${spritePath}`;
+	console.log(`Saved sprite: ${relPath} (${data.length} bytes)`);
+	res.json({ ok: true, path: relPath, bytes: data.length });
+});
+
 // Open the mods/ directory in file manager
 app.post('/api/open-mods-dir', (_req, res) => {
 	const modsDir = path.join(REPO_ROOT, 'mods');
