@@ -185,6 +185,149 @@ async function generateGemini(apiKey: string, prompt: string, referenceDataUrl?:
 	throw new Error('Gemini did not return an image. Try a different prompt.');
 }
 
+// --- PixelLab structured API ---
+// See https://api.pixellab.ai/v1/docs for full parameter reference.
+
+export type PixelLabView = 'side' | 'low top-down' | 'high top-down';
+export type PixelLabDirection = 'north' | 'north-east' | 'east' | 'south-east' | 'south' | 'south-west' | 'west' | 'north-west';
+export type PixelLabOutline = 'single color black outline' | 'single color outline' | 'selective outline' | 'lineless';
+export type PixelLabShading = 'flat' | 'basic' | 'medium' | 'detailed' | 'highly detailed';
+export type PixelLabDetail = 'low detail' | 'medium detail' | 'highly detailed';
+
+export interface GenerateSpriteOptions {
+	prompt: string;
+	size: number;
+	view?: PixelLabView;
+	direction?: PixelLabDirection;
+	isometric?: boolean;
+	noBackground?: boolean;
+	outline?: PixelLabOutline;
+	shading?: PixelLabShading;
+	detail?: PixelLabDetail;
+	/** Style reference image (base64 data URL). Triggers BitForge endpoint. */
+	styleImage?: string;
+	/** Style match strength 0-100 (BitForge only). Default: 60. */
+	styleStrength?: number;
+	/** Palette swatch image for color matching (base64 data URL). */
+	colorImage?: string;
+	seed?: number;
+}
+
+/**
+ * Generate a sprite with full PixelLab structured parameters.
+ * Uses PixFlux (text-only) or BitForge (with style reference).
+ *
+ * Recommended defaults for RA-style vehicles:
+ *   view: 'high top-down', direction: 'east', isometric: true,
+ *   outline: 'single color black outline', shading: 'basic', detail: 'low detail'
+ */
+export async function generateSprite(apiKey: string, opts: GenerateSpriteOptions): Promise<string> {
+	const pixelSize = Math.max(32, opts.size);
+	const usesBitForge = !!opts.styleImage;
+	const endpoint = usesBitForge
+		? 'https://api.pixellab.ai/v1/generate-image-bitforge'
+		: 'https://api.pixellab.ai/v1/generate-image-pixflux';
+
+	const body: Record<string, unknown> = {
+		description: opts.prompt,
+		image_size: { width: pixelSize, height: pixelSize },
+		no_background: opts.noBackground ?? true,
+	};
+
+	if (opts.view) body.view = opts.view;
+	if (opts.direction) body.direction = opts.direction;
+	if (opts.isometric !== undefined) body.isometric = opts.isometric;
+	if (opts.outline) body.outline = opts.outline;
+	if (opts.shading) body.shading = opts.shading;
+	if (opts.detail) body.detail = opts.detail;
+	if (opts.seed !== undefined) body.seed = opts.seed;
+
+	if (opts.styleImage) {
+		const match = opts.styleImage.match(/^data:[^;]+;base64,(.+)$/);
+		if (match) {
+			body.style_image = { type: 'base64', base64: match[1] };
+			body.style_strength = opts.styleStrength ?? 60;
+		}
+	}
+
+	if (opts.colorImage) {
+		const match = opts.colorImage.match(/^data:[^;]+;base64,(.+)$/);
+		if (match) body.color_image = { type: 'base64', base64: match[1] };
+	}
+
+	const response = await fetch(endpoint, {
+		method: 'POST',
+		headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+		body: JSON.stringify(body),
+	});
+
+	if (!response.ok) {
+		const error = await response.json();
+		throw new Error(`PixelLab generate error: ${error.detail ?? response.statusText}`);
+	}
+
+	const data = await response.json();
+	const imageB64 = data.image?.base64;
+	if (!imageB64) throw new Error('PixelLab did not return an image');
+	return `data:image/png;base64,${imageB64}`;
+}
+
+export interface RotateSpriteOptions {
+	/** Source sprite (base64 data URL). */
+	fromImage: string;
+	size: number;
+	fromDirection: PixelLabDirection;
+	toDirection: PixelLabDirection;
+	fromView?: PixelLabView;
+	toView?: PixelLabView;
+	isometric?: boolean;
+	/** Palette swatch for color consistency. */
+	colorImage?: string;
+	seed?: number;
+}
+
+/**
+ * Rotate a sprite between directions using PixelLab /rotate endpoint.
+ * Maintains camera angle (view) across rotations.
+ */
+export async function rotateSprite(apiKey: string, opts: RotateSpriteOptions): Promise<string> {
+	const match = opts.fromImage.match(/^data:[^;]+;base64,(.+)$/);
+	if (!match) throw new Error('fromImage must be a base64 data URL');
+
+	const body: Record<string, unknown> = {
+		from_image: { type: 'base64', base64: match[1] },
+		image_size: { width: opts.size, height: opts.size },
+		from_direction: opts.fromDirection,
+		to_direction: opts.toDirection,
+	};
+
+	if (opts.fromView) body.from_view = opts.fromView;
+	if (opts.toView) body.to_view = opts.toView;
+	if (opts.isometric !== undefined) body.isometric = opts.isometric;
+	if (opts.seed !== undefined) body.seed = opts.seed;
+
+	if (opts.colorImage) {
+		const cm = opts.colorImage.match(/^data:[^;]+;base64,(.+)$/);
+		if (cm) body.color_image = { type: 'base64', base64: cm[1] };
+	}
+
+	const response = await fetch('https://api.pixellab.ai/v1/rotate', {
+		method: 'POST',
+		headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+		body: JSON.stringify(body),
+	});
+
+	if (!response.ok) {
+		const error = await response.json();
+		throw new Error(`PixelLab rotate error (${opts.toDirection}): ${error.detail ?? response.statusText}`);
+	}
+
+	const data = await response.json();
+	const imageB64 = data.image?.base64;
+	if (!imageB64) throw new Error(`No image in rotate response for ${opts.toDirection}`);
+	return `data:image/png;base64,${imageB64}`;
+}
+
 async function generateAnthropic(apiKey: string, prompt: string, size: number): Promise<string> {
 	// Use Claude's image generation capability
 	const response = await fetch('https://api.anthropic.com/v1/messages', {
