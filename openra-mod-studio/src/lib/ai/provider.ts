@@ -1,4 +1,4 @@
-export type AIProviderName = 'openai' | 'anthropic' | 'google' | 'stability' | 'replicate' | 'unknown';
+export type AIProviderName = 'openai' | 'anthropic' | 'google' | 'stability' | 'replicate' | 'pixellab' | 'unknown';
 
 export interface AIProvider {
 	name: AIProviderName;
@@ -6,6 +6,7 @@ export interface AIProvider {
 }
 
 const PROVIDERS: Record<string, AIProvider> = {
+	pixellab: { name: 'pixellab', displayName: 'PixelLab (Recommended)' },
 	openai: { name: 'openai', displayName: 'OpenAI (DALL-E)' },
 	anthropic: { name: 'anthropic', displayName: 'Anthropic (Claude)' },
 	google: { name: 'google', displayName: 'Google (Gemini)' },
@@ -23,8 +24,9 @@ export function detectProvider(apiKey: string): AIProvider {
 	if (key.startsWith('sk-proj-') || (key.startsWith('sk-') && key.length > 40)) return PROVIDERS.openai;
 	if (key.startsWith('r8_') || key.startsWith('r_')) return PROVIDERS.replicate;
 	if (key.startsWith('key-')) return PROVIDERS.stability;
-	// Google keys are typically AIza... (39 chars)
 	if (key.startsWith('AIza') && key.length >= 39) return PROVIDERS.google;
+	// PixelLab keys are UUIDs: 8-4-4-4-12 hex pattern
+	if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)) return PROVIDERS.pixellab;
 	return PROVIDERS.unknown;
 }
 
@@ -51,15 +53,63 @@ export async function generateIcon(
 	const fullPrompt = `${styleGuide}\n\nGenerate: ${prompt}`;
 
 	switch (provider.name) {
+		case 'pixellab':
+			return await generatePixelLab(apiKey, prompt, size, referenceDataUrl);
 		case 'openai':
 			return await generateOpenAI(apiKey, fullPrompt, size);
-		case 'anthropic':
-			return await generateAnthropic(apiKey, fullPrompt, size);
 		case 'google':
 			return await generateGemini(apiKey, fullPrompt, referenceDataUrl);
 		default:
-			throw new Error(`Provider ${provider.displayName} is not yet supported. Try OpenAI, Anthropic, or Google Gemini.`);
+			throw new Error(`Provider ${provider.displayName} is not supported. Use PixelLab (recommended), OpenAI, or Google Gemini.`);
 	}
+}
+
+async function generatePixelLab(
+	apiKey: string,
+	prompt: string,
+	size: number,
+	referenceDataUrl?: string,
+): Promise<string> {
+	const pixelSize = Math.max(32, size); // PixelLab minimum is 32x32
+
+	// Use BitForge if reference image provided, otherwise PixFlux
+	const endpoint = referenceDataUrl
+		? 'https://api.pixellab.ai/v1/generate-image-bitforge'
+		: 'https://api.pixellab.ai/v1/generate-image-pixflux';
+
+	const body: Record<string, unknown> = {
+		description: `${prompt}, top-down isometric view, dark pixel outlines, 1996 Command & Conquer Red Alert RTS game sprite`,
+		image_size: { width: pixelSize, height: pixelSize },
+		no_background: true,
+	};
+
+	if (referenceDataUrl) {
+		const match = referenceDataUrl.match(/^data:[^;]+;base64,(.+)$/);
+		if (match) {
+			body.reference_image = { type: 'base64', base64: match[1] };
+		}
+	}
+
+	const response = await fetch(endpoint, {
+		method: 'POST',
+		headers: {
+			'Authorization': `Bearer ${apiKey}`,
+			'Content-Type': 'application/json',
+		},
+		body: JSON.stringify(body),
+	});
+
+	if (!response.ok) {
+		const error = await response.json();
+		throw new Error(`PixelLab error: ${error.detail ?? response.statusText}`);
+	}
+
+	const data = await response.json();
+	const imageB64 = data.image?.base64;
+	if (!imageB64) throw new Error('PixelLab did not return an image');
+
+	const mimeType = data.image?.type === 'png' ? 'image/png' : 'image/png';
+	return `data:${mimeType};base64,${imageB64}`;
 }
 
 async function generateOpenAI(apiKey: string, prompt: string, size: number): Promise<string> {
