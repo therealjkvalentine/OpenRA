@@ -1,78 +1,241 @@
-export type AIProviderName = 'openai' | 'anthropic' | 'google' | 'stability' | 'replicate' | 'pixellab' | 'unknown';
+// PixelLab API — the only supported image generation provider.
+// Get your API key at: https://www.pixellab.ai/pixellab-api
+// Pricing & tiers: https://www.pixellab.ai/#checkout
 
-export interface AIProvider {
-	name: AIProviderName;
-	displayName: string;
+export const PIXELLAB_API_KEY_URL = 'https://www.pixellab.ai/pixellab-api';
+export const PIXELLAB_PRICING_URL = 'https://www.pixellab.ai/#checkout';
+
+/**
+ * Validate that a string looks like a PixelLab API key (UUID format).
+ * PixelLab keys follow the pattern: 8-4-4-4-12 hex characters.
+ */
+export function isValidApiKey(apiKey: string): boolean {
+	return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(apiKey.trim());
 }
 
-const PROVIDERS: Record<string, AIProvider> = {
-	pixellab: { name: 'pixellab', displayName: 'PixelLab (Recommended)' },
-	openai: { name: 'openai', displayName: 'OpenAI (DALL-E)' },
-	anthropic: { name: 'anthropic', displayName: 'Anthropic (Claude)' },
-	google: { name: 'google', displayName: 'Google (Gemini)' },
-	stability: { name: 'stability', displayName: 'Stability AI' },
-	replicate: { name: 'replicate', displayName: 'Replicate' },
-	unknown: { name: 'unknown', displayName: 'Unknown Provider' },
+// --- Pricing & Cost Estimation ---
+// Prices sourced from https://www.pixellab.ai/pixellab-api (April 2026).
+// All values are estimated USD per API call.
+
+export type PixelLabModel = 'pixflux' | 'bitforge' | 'inpaint' | 'rotate' | 'animate-skeleton' | 'estimate-skeleton';
+
+export interface PixelLabTier {
+	name: string;
+	monthlyPrice: number;
+	/** Total included generations per month. Free tier gets 40 fast + 5/day slow. */
+	imagesPerMonth: number;
+	/** Maximum image dimension (pixels). */
+	maxSize: number;
+	includesAnimation: boolean;
+	/** Free tier gets 5 slower daily generations after initial 40. */
+	dailySlowGenerations?: number;
+}
+
+export const TIERS: PixelLabTier[] = [
+	{ name: 'Free Trial', monthlyPrice: 0, imagesPerMonth: 40, maxSize: 200, includesAnimation: false, dailySlowGenerations: 5 },
+	{ name: 'Pixel Apprentice', monthlyPrice: 12, imagesPerMonth: 2000, maxSize: 320, includesAnimation: true },
+	{ name: 'Pixel Artisan', monthlyPrice: 24, imagesPerMonth: 5000, maxSize: 400, includesAnimation: true },
+	{ name: 'Pixel Architect', monthlyPrice: 50, imagesPerMonth: 10000, maxSize: 400, includesAnimation: true },
+];
+
+// Pricing tables: [pixelArea, priceUSD, priceWithTransparentBgUSD]
+const PIXFLUX_PRICES: [number, number, number][] = [
+	[64 * 64,   0.00793, 0.0084],
+	[128 * 128, 0.00793, 0.00848],
+	[320 * 320, 0.0101,  0.0101],
+	[400 * 400, 0.0132,  0.0132],
+];
+
+const BITFORGE_PRICES: [number, number, number][] = [
+	[32 * 32,   0.0071,  0.00734],
+	[64 * 64,   0.00716, 0.00738],
+	[128 * 128, 0.00797, 0.00821],
+	[200 * 200, 0.01122, 0.01285],
+];
+
+const INPAINT_PRICES: [number, number, number][] = [
+	[64 * 64,   0.00716, 0.00738],
+	[128 * 128, 0.00797, 0.00821],
+	[200 * 200, 0.01122, 0.01285],
+];
+
+const ROTATE_PRICES: [number, number, number][] = [
+	[64 * 64,   0.01057, 0.01057],
+	[128 * 128, 0.01091, 0.01091],
+];
+
+const ANIMATE_SKELETON_PRICES: [number, number, number][] = [
+	[32 * 32,   0.0136,  0.0136],
+	[64 * 64,   0.01433, 0.01433],
+	[128 * 128, 0.01572, 0.01572],
+];
+
+const ESTIMATE_SKELETON_PRICES: [number, number, number][] = [
+	[16 * 16,   0.00511, 0.00511],
+	[64 * 64,   0.00513, 0.00513],
+	[256 * 256, 0.00516, 0.00516],
+];
+
+const MODEL_PRICES: Record<PixelLabModel, [number, number, number][]> = {
+	'pixflux': PIXFLUX_PRICES,
+	'bitforge': BITFORGE_PRICES,
+	'inpaint': INPAINT_PRICES,
+	'rotate': ROTATE_PRICES,
+	'animate-skeleton': ANIMATE_SKELETON_PRICES,
+	'estimate-skeleton': ESTIMATE_SKELETON_PRICES,
 };
 
-/**
- * Auto-detect AI provider from API key prefix.
- */
-export function detectProvider(apiKey: string): AIProvider {
-	const key = apiKey.trim();
-	if (key.startsWith('sk-ant-')) return PROVIDERS.anthropic;
-	if (key.startsWith('sk-proj-') || (key.startsWith('sk-') && key.length > 40)) return PROVIDERS.openai;
-	if (key.startsWith('r8_') || key.startsWith('r_')) return PROVIDERS.replicate;
-	if (key.startsWith('key-')) return PROVIDERS.stability;
-	if (key.startsWith('AIza') && key.length >= 39) return PROVIDERS.google;
-	// PixelLab keys are UUIDs: 8-4-4-4-12 hex pattern
-	if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)) return PROVIDERS.pixellab;
-	return PROVIDERS.unknown;
+export const MODEL_MAX_SIZE: Record<PixelLabModel, number> = {
+	'pixflux': 400,
+	'bitforge': 200,
+	'inpaint': 200,
+	'rotate': 128,
+	'animate-skeleton': 128,
+	'estimate-skeleton': 256,
+};
+
+export const MODEL_DISPLAY_NAMES: Record<PixelLabModel, string> = {
+	'pixflux': 'Create Image (PixFlux)',
+	'bitforge': 'Create Image with Style (BitForge)',
+	'inpaint': 'Inpaint',
+	'rotate': 'Rotate',
+	'animate-skeleton': 'Animate with Skeleton',
+	'estimate-skeleton': 'Estimate Skeleton',
+};
+
+function interpolatePrice(table: [number, number, number][], area: number, transparent: boolean): number {
+	const col = transparent ? 2 : 1;
+	if (area <= table[0][0]) return table[0][col];
+	if (area >= table[table.length - 1][0]) return table[table.length - 1][col];
+
+	for (let i = 0; i < table.length - 1; i++) {
+		if (area >= table[i][0] && area <= table[i + 1][0]) {
+			const t = (area - table[i][0]) / (table[i + 1][0] - table[i][0]);
+			return table[i][col] + t * (table[i + 1][col] - table[i][col]);
+		}
+	}
+	return table[table.length - 1][col];
+}
+
+export interface CostEstimate {
+	/** Cost per single image API call (USD). */
+	perImage: number;
+	/** Total cost for the batch (USD). */
+	total: number;
+	/** Number of images in this estimate. */
+	count: number;
+	/** Model/endpoint used. */
+	model: PixelLabModel;
+	/** Image dimensions. */
+	width: number;
+	height: number;
+	/** Whether this batch fits within the free tier's 40 fast generations. */
+	fitsInFreeTier: boolean;
+	/** Smallest paid tier that covers this volume and image size. */
+	recommendedTier: PixelLabTier;
 }
 
 /**
- * Generate a pixel art icon image via AI provider.
+ * Estimate the cost of PixelLab API calls.
+ *
+ * Prices are linearly interpolated between known breakpoints from the pricing page.
+ * All prices are estimates in USD — actual billing may vary slightly.
+ */
+export function estimateCost(
+	model: PixelLabModel,
+	width: number,
+	height: number,
+	count: number = 1,
+	transparent: boolean = true,
+): CostEstimate {
+	const table = MODEL_PRICES[model];
+	const area = width * height;
+	const perImage = interpolatePrice(table, area, transparent);
+	const total = perImage * count;
+
+	const fitsInFreeTier = count <= 40;
+	const maxDim = Math.max(width, height);
+	const recommendedTier = TIERS.find(t =>
+		t.imagesPerMonth >= count && t.maxSize >= maxDim
+	) ?? TIERS[TIERS.length - 1];
+
+	return { perImage, total, count, model, width, height, fitsInFreeTier, recommendedTier };
+}
+
+/**
+ * Estimate the total cost for the standard vehicle sprite pipeline:
+ * 1 generate call + 7 rotate calls = 8 API calls per vehicle.
+ */
+export function estimateVehiclePipelineCost(
+	size: number,
+	hasReference: boolean = false,
+	vehicleCount: number = 1,
+): { generate: CostEstimate; rotate: CostEstimate; totalPerVehicle: number; grandTotal: number; totalCalls: number } {
+	const generateModel: PixelLabModel = hasReference ? 'bitforge' : 'pixflux';
+	const generate = estimateCost(generateModel, size, size, 1 * vehicleCount, true);
+	const rotate = estimateCost('rotate', size, size, 7 * vehicleCount, false);
+	const totalPerVehicle = generate.perImage + 7 * rotate.perImage;
+	const grandTotal = totalPerVehicle * vehicleCount;
+	const totalCalls = 8 * vehicleCount;
+
+	return { generate, rotate, totalPerVehicle, grandTotal, totalCalls };
+}
+
+/**
+ * Format a cost estimate as a human-readable string.
+ */
+export function formatCostEstimate(est: CostEstimate): string {
+	const perImg = `$${est.perImage.toFixed(4)}`;
+	const total = `$${est.total.toFixed(4)}`;
+	const tier = est.fitsInFreeTier ? 'Free tier' : `${est.recommendedTier.name} ($${est.recommendedTier.monthlyPrice}/mo)`;
+	return `${est.count}x ${MODEL_DISPLAY_NAMES[est.model]} ${est.width}x${est.height}: ${perImg}/image, ${total} total — ${tier}`;
+}
+
+// --- Error handling ---
+
+function extractApiError(data: unknown, fallback: string): string {
+	if (!data || typeof data !== 'object') return fallback;
+	const obj = data as Record<string, unknown>;
+	const detail = obj.detail;
+	if (typeof detail === 'string') return detail;
+	// FastAPI validation errors: [{ loc: [...], msg: "...", type: "..." }]
+	if (Array.isArray(detail)) return detail.map(e => (e as Record<string, unknown>).msg ?? JSON.stringify(e)).join('; ');
+	if (detail && typeof detail === 'object') return JSON.stringify(detail);
+	if (typeof obj.message === 'string') return obj.message;
+	if (typeof obj.error === 'string') return obj.error;
+	return fallback;
+}
+
+// --- PixelLab Structured API Types ---
+
+export type PixelLabView = 'side' | 'low top-down' | 'high top-down';
+export type PixelLabDirection = 'north' | 'north-east' | 'east' | 'south-east' | 'south' | 'south-west' | 'west' | 'north-west';
+export type PixelLabOutline = 'single color black outline' | 'single color outline' | 'selective outline' | 'lineless';
+export type PixelLabShading = 'flat shading' | 'basic shading' | 'medium shading' | 'detailed shading' | 'highly detailed shading';
+export type PixelLabDetail = 'low detail' | 'medium detail' | 'highly detailed';
+
+// --- Image Generation ---
+
+/**
+ * Generate a pixel art icon via PixelLab.
  * Returns a base64-encoded PNG data URL.
+ *
+ * Uses BitForge when a reference image is provided, otherwise PixFlux.
  */
 export async function generateIcon(
 	apiKey: string,
-	provider: AIProvider,
 	prompt: string,
 	size: number = 64,
 	referenceDataUrl?: string,
 ): Promise<string> {
-	const styleGuide = `Generate pixel art in the style of Command & Conquer: Red Alert (1996). Requirements:
-- Top-down isometric 3/4 bird's-eye view perspective
-- Chunky visible square pixels with NO anti-aliasing or gradients
-- Limited military color palette: olive green, dark green, tan/gold, brown, dark gray, black
-- The final sprite will be scaled down to ${size}x${size} pixels so keep shapes simple and bold
-- Transparent/empty background
-- Shading uses only 2-3 shades per material surface
-- Style should match a 1990s RTS game sprite`;
-
-	const fullPrompt = `${styleGuide}\n\nGenerate: ${prompt}`;
-
-	switch (provider.name) {
-		case 'pixellab':
-			return await generatePixelLab(apiKey, prompt, size, referenceDataUrl);
-		case 'openai':
-			return await generateOpenAI(apiKey, fullPrompt, size);
-		case 'google':
-			return await generateGemini(apiKey, fullPrompt, referenceDataUrl);
-		default:
-			throw new Error(`Provider ${provider.displayName} is not supported. Use PixelLab (recommended), OpenAI, or Google Gemini.`);
+	if (!isValidApiKey(apiKey)) {
+		throw new Error(
+			`Invalid API key format. PixelLab keys are UUIDs (e.g. 12345678-abcd-1234-abcd-123456789abc).\n` +
+			`Get your key at: ${PIXELLAB_API_KEY_URL}`
+		);
 	}
-}
 
-async function generatePixelLab(
-	apiKey: string,
-	prompt: string,
-	size: number,
-	referenceDataUrl?: string,
-): Promise<string> {
-	const pixelSize = Math.max(32, size); // PixelLab minimum is 32x32
-
-	// Use BitForge if reference image provided, otherwise PixFlux
+	const pixelSize = Math.max(32, size);
 	const endpoint = referenceDataUrl
 		? 'https://api.pixellab.ai/v1/generate-image-bitforge'
 		: 'https://api.pixellab.ai/v1/generate-image-pixflux';
@@ -100,99 +263,53 @@ async function generatePixelLab(
 	});
 
 	if (!response.ok) {
-		const error = await response.json();
-		throw new Error(`PixelLab error: ${error.detail ?? response.statusText}`);
+		const error = await response.json().catch(() => ({}));
+		throw new Error(`PixelLab error: ${extractApiError(error, response.statusText)}`);
 	}
 
 	const data = await response.json();
 	const imageB64 = data.image?.base64;
 	if (!imageB64) throw new Error('PixelLab did not return an image');
 
-	const mimeType = data.image?.type === 'png' ? 'image/png' : 'image/png';
-	return `data:${mimeType};base64,${imageB64}`;
+	return `data:image/png;base64,${imageB64}`;
 }
 
-async function generateOpenAI(apiKey: string, prompt: string, size: number): Promise<string> {
-	const response = await fetch('https://api.openai.com/v1/images/generations', {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			'Authorization': `Bearer ${apiKey}`,
-		},
-		body: JSON.stringify({
-			model: 'dall-e-3',
-			prompt,
-			n: 1,
-			size: '1024x1024', // DALL-E 3 minimum, we'll resize
-			response_format: 'b64_json',
-		}),
-	});
+// --- Image resizing ---
 
-	if (!response.ok) {
-		const error = await response.json();
-		throw new Error(`OpenAI error: ${error.error?.message ?? response.statusText}`);
+/**
+ * Resize a base64 data URL to target dimensions using nearest-neighbor (pixelated).
+ * PixelLab requires style_image to match the generation image_size exactly.
+ * Returns raw base64 (no data: prefix) or null if the input is invalid.
+ */
+async function resizeDataUrlToTarget(dataUrl: string, width: number, height: number): Promise<string | null> {
+	const match = dataUrl.match(/^data:[^;]+;base64,(.+)$/);
+	if (!match) return null;
+
+	// If running in a browser with Canvas API
+	if (typeof document !== 'undefined') {
+		return new Promise<string | null>((resolve) => {
+			const img = new Image();
+			img.onload = () => {
+				const canvas = document.createElement('canvas');
+				canvas.width = width;
+				canvas.height = height;
+				const ctx = canvas.getContext('2d')!;
+				ctx.imageSmoothingEnabled = false; // nearest-neighbor for pixel art
+				ctx.drawImage(img, 0, 0, width, height);
+				const result = canvas.toDataURL('image/png');
+				const b64 = result.match(/^data:[^;]+;base64,(.+)$/);
+				resolve(b64 ? b64[1] : null);
+			};
+			img.onerror = () => resolve(null);
+			img.src = dataUrl;
+		});
 	}
 
-	const data = await response.json();
-	const b64 = data.data[0].b64_json;
-	return `data:image/png;base64,${b64}`;
+	// Non-browser fallback: pass through raw base64
+	return match[1];
 }
 
-async function generateGemini(apiKey: string, prompt: string, referenceDataUrl?: string): Promise<string> {
-	const parts: Array<Record<string, unknown>> = [];
-
-	// Add reference image if provided
-	if (referenceDataUrl) {
-		const match = referenceDataUrl.match(/^data:([^;]+);base64,(.+)$/);
-		if (match) {
-			parts.push({
-				inlineData: { mimeType: match[1], data: match[2] },
-			});
-		}
-	}
-
-	parts.push({ text: (referenceDataUrl
-		? 'This is a reference sprite from the game. Match this EXACT style, color palette, perspective, and level of detail. '
-		: '') + prompt
-	});
-
-	const response = await fetch(
-		`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${apiKey}`,
-		{
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				contents: [{ parts }],
-				generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
-			}),
-		},
-	);
-
-	if (!response.ok) {
-		const error = await response.json();
-		throw new Error(`Gemini error: ${error.error?.message ?? response.statusText}`);
-	}
-
-	const data = await response.json();
-	const responseParts = data.candidates?.[0]?.content?.parts ?? [];
-
-	for (const part of responseParts) {
-		if (part.inlineData) {
-			return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
-		}
-	}
-
-	throw new Error('Gemini did not return an image. Try a different prompt.');
-}
-
-// --- PixelLab structured API ---
-// See https://api.pixellab.ai/v1/docs for full parameter reference.
-
-export type PixelLabView = 'side' | 'low top-down' | 'high top-down';
-export type PixelLabDirection = 'north' | 'north-east' | 'east' | 'south-east' | 'south' | 'south-west' | 'west' | 'north-west';
-export type PixelLabOutline = 'single color black outline' | 'single color outline' | 'selective outline' | 'lineless';
-export type PixelLabShading = 'flat' | 'basic' | 'medium' | 'detailed' | 'highly detailed';
-export type PixelLabDetail = 'low detail' | 'medium detail' | 'highly detailed';
+// --- Structured Sprite Generation ---
 
 export interface GenerateSpriteOptions {
 	prompt: string;
@@ -208,6 +325,10 @@ export interface GenerateSpriteOptions {
 	styleImage?: string;
 	/** Style match strength 0-100 (BitForge only). Default: 60. */
 	styleStrength?: number;
+	/** Initial/source image for img2img (base64 data URL). BitForge only. */
+	initImage?: string;
+	/** Init image influence 1-999 (BitForge only). Default: 300. Lower=looser, higher=more faithful. */
+	initImageStrength?: number;
 	/** Palette swatch image for color matching (base64 data URL). */
 	colorImage?: string;
 	seed?: number;
@@ -223,7 +344,7 @@ export interface GenerateSpriteOptions {
  */
 export async function generateSprite(apiKey: string, opts: GenerateSpriteOptions): Promise<string> {
 	const pixelSize = Math.max(32, opts.size);
-	const usesBitForge = !!opts.styleImage;
+	const usesBitForge = !!opts.styleImage || !!opts.initImage;
 	const endpoint = usesBitForge
 		? 'https://api.pixellab.ai/v1/generate-image-bitforge'
 		: 'https://api.pixellab.ai/v1/generate-image-pixflux';
@@ -243,10 +364,18 @@ export async function generateSprite(apiKey: string, opts: GenerateSpriteOptions
 	if (opts.seed !== undefined) body.seed = opts.seed;
 
 	if (opts.styleImage) {
-		const match = opts.styleImage.match(/^data:[^;]+;base64,(.+)$/);
-		if (match) {
-			body.style_image = { type: 'base64', base64: match[1] };
+		const resized = await resizeDataUrlToTarget(opts.styleImage, pixelSize, pixelSize);
+		if (resized) {
+			body.style_image = { type: 'base64', base64: resized };
 			body.style_strength = opts.styleStrength ?? 60;
+		}
+	}
+
+	if (opts.initImage) {
+		const resized = await resizeDataUrlToTarget(opts.initImage, pixelSize, pixelSize);
+		if (resized) {
+			body.init_image = { type: 'base64', base64: resized };
+			body.init_image_strength = opts.initImageStrength ?? 300;
 		}
 	}
 
@@ -262,8 +391,8 @@ export async function generateSprite(apiKey: string, opts: GenerateSpriteOptions
 	});
 
 	if (!response.ok) {
-		const error = await response.json();
-		throw new Error(`PixelLab generate error: ${error.detail ?? response.statusText}`);
+		const error = await response.json().catch(() => ({}));
+		throw new Error(`PixelLab error: ${extractApiError(error, response.statusText)}`);
 	}
 
 	const data = await response.json();
@@ -271,6 +400,8 @@ export async function generateSprite(apiKey: string, opts: GenerateSpriteOptions
 	if (!imageB64) throw new Error('PixelLab did not return an image');
 	return `data:image/png;base64,${imageB64}`;
 }
+
+// --- Sprite Rotation ---
 
 export interface RotateSpriteOptions {
 	/** Source sprite (base64 data URL). */
@@ -318,48 +449,12 @@ export async function rotateSprite(apiKey: string, opts: RotateSpriteOptions): P
 	});
 
 	if (!response.ok) {
-		const error = await response.json();
-		throw new Error(`PixelLab rotate error (${opts.toDirection}): ${error.detail ?? response.statusText}`);
+		const error = await response.json().catch(() => ({}));
+		throw new Error(`PixelLab rotate error (${opts.toDirection}): ${extractApiError(error, response.statusText)}`);
 	}
 
 	const data = await response.json();
 	const imageB64 = data.image?.base64;
 	if (!imageB64) throw new Error(`No image in rotate response for ${opts.toDirection}`);
 	return `data:image/png;base64,${imageB64}`;
-}
-
-async function generateAnthropic(apiKey: string, prompt: string, size: number): Promise<string> {
-	// Use Claude's image generation capability
-	const response = await fetch('https://api.anthropic.com/v1/messages', {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			'x-api-key': apiKey,
-			'anthropic-version': '2023-06-01',
-			'anthropic-dangerous-direct-browser-access': 'true',
-		},
-		body: JSON.stringify({
-			model: 'claude-sonnet-4-20250514',
-			max_tokens: 1024,
-			messages: [{
-				role: 'user',
-				content: prompt + '\n\nPlease generate this as a pixel art image.',
-			}],
-		}),
-	});
-
-	if (!response.ok) {
-		const error = await response.json();
-		throw new Error(`Anthropic error: ${error.error?.message ?? response.statusText}`);
-	}
-
-	const data = await response.json();
-	// Extract image from response if present
-	for (const block of data.content) {
-		if (block.type === 'image') {
-			return `data:${block.media_type};base64,${block.data}`;
-		}
-	}
-
-	throw new Error('No image generated in response. Try using OpenAI with DALL-E for image generation.');
 }

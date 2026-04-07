@@ -68,9 +68,12 @@ export function App() {
 				   onMouseLeave={e => (e.currentTarget.style.background = 'transparent')} />
 				<div style={{
 					flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column',
-					alignItems: 'center', justifyContent: 'center', background: C.centerBg,
+					alignItems: 'center', background: C.centerBg,
 				}}>
+					{/* Spacer pushes content toward center when it fits, disappears when it overflows */}
+					<div style={{ flex: '1 0 0' }} />
 					<SpriteCanvas />
+					<div style={{ flex: '1 0 0' }} />
 				</div>
 				<div onMouseDown={() => startDrag('right')} style={{
 					width: 4, cursor: 'col-resize', background: 'transparent', flexShrink: 0,

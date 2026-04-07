@@ -202,22 +202,49 @@ export function SpriteCanvas() {
 
 			{bodyShp && (
 				<>
-					<canvas ref={canvasRef} style={{
-						imageRendering: 'pixelated', borderRadius: 4,
-						border: '1px solid #4a3030',
-						background: 'repeating-conic-gradient(#1a1410 0% 25%, #201810 0% 50%) 50% / 16px 16px',
-						width: bodyShp.width * SCALE, height: bodyShp.height * SCALE,
-					}} />
+					{/* Scoped range slider styling */}
+					<style>{`
+						input[type="range"].sprite-scrub {
+							-webkit-appearance: none; appearance: none;
+							height: 6px; border-radius: 3px; outline: none; cursor: pointer;
+							background: #4a2828;
+						}
+						input[type="range"].sprite-scrub::-webkit-slider-runnable-track {
+							height: 6px; border-radius: 3px; background: #4a2828;
+						}
+						input[type="range"].sprite-scrub::-webkit-slider-thumb {
+							-webkit-appearance: none; width: 12px; height: 12px;
+							border-radius: 50%; background: #6b3030; margin-top: -3px; cursor: pointer;
+						}
+						input[type="range"].sprite-scrub::-moz-range-track {
+							height: 6px; border-radius: 3px; background: #4a2828;
+						}
+						input[type="range"].sprite-scrub::-moz-range-thumb {
+							width: 12px; height: 12px; border: none;
+							border-radius: 50%; background: #6b3030; cursor: pointer;
+						}
+						input[type="range"].sprite-scrub::-moz-range-progress {
+							height: 6px; border-radius: 3px; background: #6b3030;
+						}
+					`}</style>
+					<div style={{ minHeight: bodyShp.height * SCALE + 4, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+						<canvas ref={canvasRef} style={{
+							imageRendering: 'pixelated', borderRadius: 4,
+							border: '1px solid #4a3030',
+							background: 'repeating-conic-gradient(#1a1410 0% 25%, #201810 0% 50%) 50% / 16px 16px',
+							width: bodyShp.width * SCALE, height: bodyShp.height * SCALE,
+						}} />
+					</div>
 
 					<div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8a7e6b' }}>
 						<button style={btn} onClick={() => setCurrentFrame(f => (f - 1 + frameCount) % frameCount)}>&lt;</button>
 						<button style={btn} onClick={() => setPlaying(!playing)}>{playing ? '\u23F8' : '\u25B6'}</button>
 						<button style={btn} onClick={() => setCurrentFrame(f => (f + 1) % frameCount)}>&gt;</button>
-						<input type="range" min={0} max={Math.max(0, frameCount - 1)} value={currentFrame}
+						<input type="range" className="sprite-scrub" min={0} max={Math.max(0, frameCount - 1)} value={currentFrame}
 							onChange={e => { setPlaying(false); setCurrentFrame(parseInt(e.target.value)); }}
-							style={{ width: 100, accentColor: '#6b3030' }} />
-						<span style={{ color: '#6b5a48' }}>{currentFrame + 1}/{frameCount}</span>
-						<span style={{ color: '#4a3e30' }}>{bodyShp.width}x{bodyShp.height}</span>
+							style={{ width: 100 }} />
+						<span style={{ color: '#6b5a48', minWidth: 42, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{currentFrame + 1}/{frameCount}</span>
+						<span style={{ color: '#4a3e30', minWidth: 40, textAlign: 'right' }}>{bodyShp.width}x{bodyShp.height}</span>
 					</div>
 
 					<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#8a7e6b', position: 'relative' }}>
@@ -227,7 +254,7 @@ export function SpriteCanvas() {
 							background: playerColor ? `#${playerColor}` : 'linear-gradient(135deg, #f7d779, #927541)',
 							border: '2px solid #4a3030', cursor: 'pointer',
 						}} />
-						<span style={{ fontSize: 10, color: '#6b5a48' }}>{playerColor ? `#${playerColor}` : 'Original'}</span>
+						<span style={{ fontSize: 10, color: '#6b5a48' }}>{playerColor ? `#${playerColor}` : ''}</span>
 						{showColorPicker && (
 							<div style={{
 								position: 'absolute', top: 30, left: 0, zIndex: 100,

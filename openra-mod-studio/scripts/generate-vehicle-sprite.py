@@ -50,6 +50,92 @@ except ImportError:
     sys.exit(1)
 
 PIXELLAB_BASE = 'https://api.pixellab.ai/v1'
+PIXELLAB_API_KEY_URL = 'https://www.pixellab.ai/pixellab-api'
+PIXELLAB_PRICING_URL = 'https://www.pixellab.ai/#checkout'
+
+# --- Cost estimation ---
+# Prices from https://www.pixellab.ai/pixellab-api (April 2026), USD per API call.
+# Each entry: (pixel_area, price, price_with_transparent_bg)
+PIXFLUX_PRICES = [
+    (64*64,   0.00793, 0.0084),
+    (128*128, 0.00793, 0.00848),
+    (320*320, 0.0101,  0.0101),
+    (400*400, 0.0132,  0.0132),
+]
+BITFORGE_PRICES = [
+    (32*32,   0.0071,  0.00734),
+    (64*64,   0.00716, 0.00738),
+    (128*128, 0.00797, 0.00821),
+    (200*200, 0.01122, 0.01285),
+]
+ROTATE_PRICES = [
+    (64*64,   0.01057, 0.01057),
+    (128*128, 0.01091, 0.01091),
+]
+
+TIERS = [
+    ('Free Trial',       0,  40,    200),
+    ('Pixel Apprentice', 12, 2000,  320),
+    ('Pixel Artisan',    24, 5000,  400),
+    ('Pixel Architect',  50, 10000, 400),
+]
+
+
+def _interpolate_price(table, area, transparent=True):
+    col = 2 if transparent else 1
+    if area <= table[0][0]:
+        return table[0][col]
+    if area >= table[-1][0]:
+        return table[-1][col]
+    for i in range(len(table) - 1):
+        if table[i][0] <= area <= table[i+1][0]:
+            t = (area - table[i][0]) / (table[i+1][0] - table[i][0])
+            return table[i][col] + t * (table[i+1][col] - table[i][col])
+    return table[-1][col]
+
+
+def estimate_pipeline_cost(size, has_reference=False, vehicle_count=1):
+    """Estimate cost for the vehicle sprite pipeline (1 generate + 7 rotates per vehicle)."""
+    area = size * size
+    gen_table = BITFORGE_PRICES if has_reference else PIXFLUX_PRICES
+    gen_price = _interpolate_price(gen_table, area, transparent=True)
+    rot_price = _interpolate_price(ROTATE_PRICES, area, transparent=False)
+
+    per_vehicle = gen_price + 7 * rot_price
+    total = per_vehicle * vehicle_count
+    total_calls = 8 * vehicle_count
+
+    fits_free = total_calls <= 40
+    tier = next((t for t in TIERS if t[2] >= total_calls and t[3] >= size), TIERS[-1])
+
+    return {
+        'gen_price': gen_price, 'rot_price': rot_price,
+        'per_vehicle': per_vehicle, 'total': total,
+        'total_calls': total_calls, 'fits_free': fits_free,
+        'tier_name': tier[0], 'tier_price': tier[1],
+    }
+
+
+def print_cost_estimate(size, has_reference, vehicle_count=1):
+    """Print a human-readable cost estimate before starting the pipeline."""
+    est = estimate_pipeline_cost(size, has_reference, vehicle_count)
+    model = 'BitForge (style ref)' if has_reference else 'PixFlux (text-only)'
+    print(f'\n--- Cost Estimate ---')
+    print(f'  Model: {model} + Rotate')
+    print(f'  Size: {size}x{size}, Vehicles: {vehicle_count}')
+    print(f'  API calls: {est["total_calls"]} (1 generate + 7 rotates per vehicle)')
+    print(f'  Generate: ${est["gen_price"]:.4f}/image')
+    print(f'  Rotate:   ${est["rot_price"]:.4f}/image')
+    print(f'  Per vehicle: ${est["per_vehicle"]:.4f}')
+    print(f'  Total: ${est["total"]:.4f}')
+    if est['fits_free']:
+        print(f'  Tier: Free trial (40 fast generations, no credit card needed)')
+    else:
+        print(f'  Tier: {est["tier_name"]} (${est["tier_price"]}/mo)')
+    print(f'  Get API key: {PIXELLAB_API_KEY_URL}')
+    print(f'  Pricing: {PIXELLAB_PRICING_URL}')
+    print()
+
 
 # Non-linear 32-frame classic Westwood mapping.
 # Source frame order: 0=E, 1=SE, 2=S, 3=SW, 4=W, 5=NW, 6=N, 7=NE
@@ -161,7 +247,7 @@ def generate_base_sprite(api_key, prompt, size, reference_img=None, palette_img=
         'isometric': True,
         'no_background': True,
         'outline': 'single color black outline',
-        'shading': 'basic',
+        'shading': 'basic shading',
         'detail': 'low detail',
     }
 
@@ -372,6 +458,9 @@ def main():
                        cwd=str(repo_root), env=env, capture_output=True)
 
     pal_data = pal_path.read_bytes()
+
+    # Print cost estimate before starting
+    print_cost_estimate(args.size, has_reference=bool(args.reference))
 
     # Load reference sprite if provided
     ref_img = None
