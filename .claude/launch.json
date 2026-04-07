@@ -3,10 +3,9 @@
   "configurations": [
     {
       "name": "mod-studio",
-      "runtimeExecutable": "/opt/homebrew/bin/node",
-      "runtimeArgs": ["node_modules/.bin/vite", "--host"],
-      "port": 5173,
-      "cwd": "openra-mod-studio"
+      "runtimeExecutable": "/bin/bash",
+      "runtimeArgs": ["-c", "export PATH=/opt/homebrew/bin:$PATH && npx vite --host"],
+      "port": 5173
     }
   ]
 }

@@ -115,7 +115,7 @@ def load_reference_frame(shp_path, frame_idx, mod, repo_root):
         print(f"Warning: frame {frame_path} not found", file=sys.stderr)
         return None
 
-    img = Image.open(frame_path)
+    img = Image.open(frame_path).copy()  # .copy() loads into memory before file cleanup
 
     # Clean up extracted PNGs
     for p in repo_root.glob(f'{stem}-*.png'):
@@ -161,7 +161,7 @@ def generate_base_sprite(api_key, prompt, size, reference_img=None, palette_img=
         'isometric': True,
         'no_background': True,
         'outline': 'single color black outline',
-        'shading': 'basic',
+        'shading': 'basic shading',
         'detail': 'low detail',
     }
 
@@ -376,8 +376,10 @@ def main():
     # Load reference sprite if provided
     ref_img = None
     if args.reference:
-        print(f'Loading reference frame {args.reference_frame} from {args.reference}...')
-        ref_img = load_reference_frame(args.reference, args.reference_frame, args.mod, repo_root)
+        # Use 'ra' mod for base game assets (truk.shp etc.), current mod for custom assets
+        ref_mod = 'ra' if not (repo_root / args.reference).exists() and not (repo_root / 'mods' / args.mod / 'bits' / args.reference).exists() else args.mod
+        print(f'Loading reference frame {args.reference_frame} from {args.reference} (mod: {ref_mod})...')
+        ref_img = load_reference_frame(args.reference, args.reference_frame, ref_mod, repo_root)
         if ref_img:
             print(f'  Reference: {ref_img.size}')
 
