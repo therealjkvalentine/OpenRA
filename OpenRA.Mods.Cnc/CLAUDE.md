@@ -35,20 +35,5 @@ C&C-specific gameplay, file formats, and assets. 139 C# files extending Mods.Com
 | `PaletteEffects/` (2) | Palette-based visual effects |
 | `Conditions/` (1) | C&C condition definitions |
 
-## Classic Sprite Facings (UseClassicFacings)
-
-TD and RA use a **non-linear** mapping between sprite frame indices and unit facing angles. This is critical for generating vehicle sprites.
-
-**Key file:** `Util.cs` — `SpriteRanges[]` and `SpriteFacings[]` arrays, `ClassicIndexFacing()` method.
-
-With `UseClassicFacings: True` and `Facings: 32`, frames are NOT evenly distributed. Diagonal directions (NW, SW, SE, NE) use frames 3, 13, 19, 29 — not 4, 12, 20, 28. The SHP direction order is counter-clockwise: N, NW, W, SW, S, SE, E, NE.
-
-When building a 32-frame SHP from 8 source images (indexed 0=E, 1=SE, 2=S, 3=SW, 4=W, 5=NW, 6=N, 7=NE):
-```
-frame_map = [6,6, 5,5,5,5, 4,4,4,4,4, 3,3,3,3, 2,2,2, 1,1,1,1, 0,0,0,0,0, 7,7,7,7, 6]
-```
-
-The OpenRA WAngle system: 0=N, counter-clockwise (128=NW, 256=W, 384=SW, 512=S, 640=SE, 768=E, 896=NE).
-
 ## Dependencies
 OpenRA.Game, OpenRA.Mods.Common (no external NuGet packages)

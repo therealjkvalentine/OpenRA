@@ -84,25 +84,26 @@ Logs written to `Support/Logs/`. Kill with `pkill -f "dotnet bin/OpenRA.dll"`.
 
 **No headless rendering mode.** The engine requires an SDL2 window + OpenGL context for all rendering. For automated testing, run windowed and use external screenshot tools. The engine has a built-in `Game.TakeScreenshot()` (saves PNG to `Support/Screenshots/`) but it requires a running window.
 
-### Integration Testing (recommended)
-
-Full framework with scripts for automated and interactive testing. See `OpenRA.Test/Integration/CLAUDE.md` for complete docs.
-
+### Dev Screenshot Workflow (background game + file-triggered capture)
+A file-watcher in `Game.cs` RenderTick checks for `Support/.take-screenshot` sentinel file each frame.
 ```bash
-make CONFIGURATION=Debug
+# 1. Launch hidden + muted (macOS)
+dotnet bin/OpenRA.dll Engine.EngineDir=".." Game.Mod=cnc \
+  Graphics.Mode=Windowed Graphics.WindowedSize=1280,800 \
+  Sound.MusicVolume=0 Sound.SoundVolume=0 &
+sleep 4
+osascript -e 'tell application "System Events" to set visible of process "dotnet" to false'
 
-# Automated: launch hidden, send commands, screenshot, kill
-./OpenRA.Test/Integration/scripts/launch.sh ra-jv Launch.Map=expo-test Graphics.ViewportDistance=Close
-./OpenRA.Test/Integration/scripts/command.sh "/all" "/actor-tags"
-SHOT=$(./OpenRA.Test/Integration/scripts/screenshot.sh ra-jv)
-# Read tool on $SHOT to view
-./OpenRA.Test/Integration/scripts/kill.sh
+# 2. Take a screenshot (must briefly unhide — macOS suspends hidden render loops)
+osascript -e 'tell application "System Events" to set visible of process "dotnet" to true'
+touch Support/.take-screenshot
+sleep 2
+osascript -e 'tell application "System Events" to set visible of process "dotnet" to false'
 
-# Interactive: visible window, sound on, user can click around
-./OpenRA.Test/Integration/scripts/play.sh ra-jv Launch.Map=expo-test
+# 3. Read the latest screenshot
+ls -t Support/Screenshots/cnc/\{DEV_VERSION\}/*.png | head -1
+# Then use Read tool on that path to view the PNG
 ```
-
-Test maps go in `Support/maps/{mod}/{DEV_VERSION}/`. See `OpenRA.Test/Integration/maps/TEMPLATE.md` for copy-paste template.
 
 ### Debug & Dev Commands (in-game chat, auto-enabled in single player)
 Prefix with `/` in chat. All cheats require DeveloperMode (auto-enabled in singleplayer).

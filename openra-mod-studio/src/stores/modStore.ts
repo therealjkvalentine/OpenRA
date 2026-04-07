@@ -5,6 +5,9 @@ import { parseManifest, parseRules, parseSequences } from '../lib/mod/loader';
 import { buildModIndex } from '../lib/mod/indexer';
 import { parseFluent, resolveFluentName } from '../lib/mod/fluent';
 
+/** Keys on ActorEntry that are editable via the property inspector. */
+export type EditableActorKey = 'cost' | 'health' | 'speed' | 'armorType' | 'weapon' | 'sight' | 'buildPaletteOrder' | 'facings' | 'turnSpeed' | 'turretTurnSpeed';
+
 interface ModState {
 	modId: string;
 	modPath: string;
@@ -13,11 +16,13 @@ interface ModState {
 	sequenceImages: Map<string, SequenceImage>;
 	fluentMessages: Map<string, string>;
 	selectedActor: ActorEntry | null;
+	editedActorIds: string[];
 	loading: boolean;
 	error: string | null;
 
 	loadMod: (modId: string) => Promise<void>;
 	selectActor: (actorId: string) => void;
+	updateActorProperty: (actorId: string, key: EditableActorKey, value: string) => void;
 	resolveName: (fluentKey: string) => string;
 }
 
@@ -29,6 +34,7 @@ export const useModStore = create<ModState>((set, get) => ({
 	sequenceImages: new Map(),
 	fluentMessages: new Map(),
 	selectedActor: null,
+	editedActorIds: [],
 	loading: false,
 	error: null,
 
@@ -112,6 +118,36 @@ export const useModStore = create<ModState>((set, get) => ({
 		if (!index) return;
 		const actor = index.allActors.find(a => a.id === actorId) ?? null;
 		set({ selectedActor: actor });
+	},
+
+	updateActorProperty: (actorId: string, key: EditableActorKey, value: string) => {
+		const { index, selectedActor } = get();
+		if (!index) return;
+
+		const actor = index.allActors.find(a => a.id === actorId);
+		if (!actor) return;
+
+		// Parse value to the correct type and apply to actor
+		const numKeys: string[] = ['cost', 'health', 'speed', 'buildPaletteOrder', 'facings', 'turnSpeed', 'turretTurnSpeed'];
+		if (numKeys.includes(key)) {
+			const num = value === '' || value === '-' ? null : parseInt(value, 10);
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			(actor as any)[key] = isNaN(num as number) ? null : num;
+		} else {
+			// String keys: armorType, weapon, sight
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			(actor as any)[key] = value === 'None' && key === 'weapon' ? null : value || null;
+		}
+
+		// Track which actors have been edited
+		const editedActorIds = get().editedActorIds.includes(actorId)
+			? get().editedActorIds
+			: [...get().editedActorIds, actorId];
+
+		// Create new index reference to trigger React re-renders
+		const newIndex = { ...index, allActors: [...index.allActors] };
+		const newSelected = selectedActor?.id === actorId ? { ...actor } : selectedActor;
+		set({ index: newIndex, selectedActor: newSelected, editedActorIds });
 	},
 
 	resolveName: (fluentKey: string): string => {

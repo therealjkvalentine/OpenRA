@@ -1,7 +1,9 @@
 import { useRef, useEffect, useState } from 'react';
 import { useModStore } from '../../stores/modStore';
 import { IconGenerator } from '../ai/IconGenerator';
+import { SpriteEditor } from './SpriteEditor';
 import { parseShpTD } from '../../lib/sprite/shp-reader';
+import { encodeShpTD } from '../../lib/sprite/shp-writer';
 import { parsePalFile } from '../../lib/palette/reader';
 import { applyPlayerColorRemap, RA_PRESET_COLORS, RA_DEFAULT_COLOR } from '../../lib/palette/color-remap';
 import type { RGBAColor } from '../../lib/palette/types';
@@ -21,6 +23,10 @@ export function SpriteCanvas() {
 	const [playing, setPlaying] = useState(false);
 	const [spriteError, setSpriteError] = useState<string | null>(null);
 	const [activeSeqName, setActiveSeqName] = useState('idle');
+	const [editMode, setEditMode] = useState(false);
+	const [editedFrames, setEditedFrames] = useState<Map<number, Uint8Array>>(new Map());
+	const [saving, setSaving] = useState(false);
+	const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
 	const palette = basePalette
 		? (playerColor ? applyPlayerColorRemap(basePalette, playerColor) : basePalette)
@@ -51,6 +57,7 @@ export function SpriteCanvas() {
 	useEffect(() => {
 		if (!selectedActor || !seqImage) { setSprites(new Map()); return; }
 		setSpriteError(null); setCurrentFrame(0); setActiveSeqName('idle');
+		setEditMode(false); setEditedFrames(new Map()); setSaveMsg(null);
 
 		// Collect unique filenames across all sequences
 		const filenames = new Set<string>();
@@ -113,9 +120,12 @@ export function SpriteCanvas() {
 		const bodyFrameIdx = bodyStart + (currentFrame % Math.max(1, bodyFrameCount));
 		const bodyFrame = bodyShp.frames[Math.min(bodyFrameIdx, bodyShp.frames.length - 1)];
 
-		if (bodyFrame) {
-			for (let i = 0; i < bodyFrame.data.length; i++) {
-				const [r, g, b, a] = palette[bodyFrame.data[i]];
+		// Use edited frame data if available, otherwise original
+		const bodyPixels = editedFrames.get(bodyFrameIdx) ?? bodyFrame?.data;
+
+		if (bodyPixels) {
+			for (let i = 0; i < bodyPixels.length; i++) {
+				const [r, g, b, a] = palette[bodyPixels[i]];
 				const o = i * 4;
 				px[o] = r; px[o+1] = g; px[o+2] = b; px[o+3] = a;
 			}
@@ -147,7 +157,7 @@ export function SpriteCanvas() {
 		}
 
 		ctx.putImageData(imageData, 0, 0);
-	}, [sprites, palette, currentFrame, playerColor, activeSeq, activeSeqName, turretSeq]);
+	}, [sprites, palette, currentFrame, playerColor, activeSeq, activeSeqName, turretSeq, editedFrames]);
 
 	// Animation timing
 	useEffect(() => {
@@ -172,6 +182,75 @@ export function SpriteCanvas() {
 	const bodyFile = activeSeq?.filename ?? `${selectedActor.sequenceImageId}.shp`;
 	const bodyShp = sprites.get(bodyFile ?? '');
 	const frameCount = activeSeq && bodyShp ? calcFrameCount(activeSeq, bodyShp) : 0;
+
+	// Calculate actual frame index for edit mode
+	const bodyStart = activeSeq?.start ?? 0;
+	const editFrameIdx = bodyStart + (currentFrame % Math.max(1, frameCount));
+	const editFrameData = bodyShp
+		? (editedFrames.get(editFrameIdx) ?? bodyShp.frames[Math.min(editFrameIdx, bodyShp.frames.length - 1)]?.data)
+		: null;
+
+	const handleEditClose = (edited: Uint8Array | null) => {
+		if (edited) {
+			setEditedFrames(prev => {
+				const next = new Map(prev);
+				next.set(editFrameIdx, edited);
+				return next;
+			});
+		}
+		setEditMode(false);
+	};
+
+	const handleSaveShp = async () => {
+		if (!bodyShp || editedFrames.size === 0) return;
+		setSaving(true); setSaveMsg(null);
+		try {
+			// Build complete frame array with edits merged in
+			const allFrames = bodyShp.frames.map((frame, idx) =>
+				editedFrames.get(idx) ?? frame.data
+			);
+			const shpBuffer = encodeShpTD(bodyShp.width, bodyShp.height, allFrames);
+			const res = await fetch(`/api/mod/ra/sprite/${bodyFile}`, {
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/octet-stream' },
+				body: shpBuffer,
+			});
+			if (res.ok) {
+				const data = await res.json();
+				setSaveMsg(`Saved ${data.path} (${data.bytes} bytes)`);
+				setEditedFrames(new Map()); // Clear edits after save
+			} else {
+				const err = await res.json().catch(() => ({ error: res.statusText }));
+				setSaveMsg(`Save failed: ${err.error}`);
+			}
+		} catch (err) {
+			setSaveMsg(`Save failed: ${err}`);
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	// Edit mode: show sprite editor
+	if (editMode && palette && editFrameData && bodyShp) {
+		return (
+			<div style={{
+				display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8,
+				padding: 12, overflowY: 'auto', maxHeight: '100%', width: '100%',
+			}}>
+				<div style={{ fontSize: 18, fontWeight: 700, color: '#e8dcc8' }}>{selectedActor.displayName}</div>
+				<div style={{ fontSize: 11, color: '#a89880' }}>
+					<span style={tag}>Frame {currentFrame + 1}/{frameCount}</span>
+				</div>
+				<SpriteEditor
+					frameData={editFrameData}
+					width={bodyShp.width}
+					height={bodyShp.height}
+					palette={palette}
+					onClose={handleEditClose}
+				/>
+			</div>
+		);
+	}
 
 	return (
 		<div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 12 }}>
@@ -202,23 +281,68 @@ export function SpriteCanvas() {
 
 			{bodyShp && (
 				<>
-					<canvas ref={canvasRef} style={{
-						imageRendering: 'pixelated', borderRadius: 4,
-						border: '1px solid #4a3030',
-						background: 'repeating-conic-gradient(#1a1410 0% 25%, #201810 0% 50%) 50% / 16px 16px',
-						width: bodyShp.width * SCALE, height: bodyShp.height * SCALE,
-					}} />
+					{/* Scoped range slider styling */}
+					<style>{`
+						input[type="range"].sprite-scrub {
+							-webkit-appearance: none; appearance: none;
+							height: 6px; border-radius: 3px; outline: none; cursor: pointer;
+							background: #4a2828;
+						}
+						input[type="range"].sprite-scrub::-webkit-slider-runnable-track {
+							height: 6px; border-radius: 3px; background: #4a2828;
+						}
+						input[type="range"].sprite-scrub::-webkit-slider-thumb {
+							-webkit-appearance: none; width: 12px; height: 12px;
+							border-radius: 50%; background: #6b3030; margin-top: -3px; cursor: pointer;
+						}
+						input[type="range"].sprite-scrub::-moz-range-track {
+							height: 6px; border-radius: 3px; background: #4a2828;
+						}
+						input[type="range"].sprite-scrub::-moz-range-thumb {
+							width: 12px; height: 12px; border: none;
+							border-radius: 50%; background: #6b3030; cursor: pointer;
+						}
+						input[type="range"].sprite-scrub::-moz-range-progress {
+							height: 6px; border-radius: 3px; background: #6b3030;
+						}
+					`}</style>
+					<div style={{ minHeight: bodyShp.height * SCALE + 4, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+						<canvas ref={canvasRef} style={{
+							imageRendering: 'pixelated', borderRadius: 4,
+							border: '1px solid #4a3030',
+							background: 'repeating-conic-gradient(#1a1410 0% 25%, #201810 0% 50%) 50% / 16px 16px',
+							width: bodyShp.width * SCALE, height: bodyShp.height * SCALE,
+						}} />
+					</div>
 
 					<div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8a7e6b' }}>
 						<button style={btn} onClick={() => setCurrentFrame(f => (f - 1 + frameCount) % frameCount)}>&lt;</button>
 						<button style={btn} onClick={() => setPlaying(!playing)}>{playing ? '\u23F8' : '\u25B6'}</button>
 						<button style={btn} onClick={() => setCurrentFrame(f => (f + 1) % frameCount)}>&gt;</button>
-						<input type="range" min={0} max={Math.max(0, frameCount - 1)} value={currentFrame}
+						<input type="range" className="sprite-scrub" min={0} max={Math.max(0, frameCount - 1)} value={currentFrame}
 							onChange={e => { setPlaying(false); setCurrentFrame(parseInt(e.target.value)); }}
-							style={{ width: 100, accentColor: '#6b3030' }} />
-						<span style={{ color: '#6b5a48' }}>{currentFrame + 1}/{frameCount}</span>
-						<span style={{ color: '#4a3e30' }}>{bodyShp.width}x{bodyShp.height}</span>
+							style={{ width: 100 }} />
+						<span style={{ color: '#6b5a48', minWidth: 42, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{currentFrame + 1}/{frameCount}</span>
+						<span style={{ color: '#4a3e30', minWidth: 40, textAlign: 'right' }}>{bodyShp.width}x{bodyShp.height}</span>
+						{palette && (
+							<button style={{ ...btn, background: '#2a3040', borderColor: '#3a4a6a', color: '#a8c0d8' }}
+								onClick={() => { setPlaying(false); setEditMode(true); }}>
+								Edit
+							</button>
+						)}
 					</div>
+
+					{/* Save / status bar */}
+					{editedFrames.size > 0 && (
+						<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
+							<span style={{ color: '#d4a843' }}>{editedFrames.size} frame{editedFrames.size > 1 ? 's' : ''} edited</span>
+							<button onClick={handleSaveShp} disabled={saving}
+								style={{ ...btn, background: '#2a4a2a', borderColor: '#3a6a3a', color: '#a8d8a8', opacity: saving ? 0.5 : 1 }}>
+								{saving ? 'Saving...' : 'Save SHP'}
+							</button>
+							{saveMsg && <span style={{ color: saveMsg.startsWith('Saved') ? '#a8d8a8' : '#f38b8b', fontSize: 10 }}>{saveMsg}</span>}
+						</div>
+					)}
 
 					<div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#8a7e6b', position: 'relative' }}>
 						<span>Player Color</span>
@@ -227,7 +351,7 @@ export function SpriteCanvas() {
 							background: playerColor ? `#${playerColor}` : 'linear-gradient(135deg, #f7d779, #927541)',
 							border: '2px solid #4a3030', cursor: 'pointer',
 						}} />
-						<span style={{ fontSize: 10, color: '#6b5a48' }}>{playerColor ? `#${playerColor}` : 'Original'}</span>
+						<span style={{ fontSize: 10, color: '#6b5a48' }}>{playerColor ? `#${playerColor}` : ''}</span>
 						{showColorPicker && (
 							<div style={{
 								position: 'absolute', top: 30, left: 0, zIndex: 100,

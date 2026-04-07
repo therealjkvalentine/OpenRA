@@ -19,8 +19,8 @@ const C = {
 
 export function App() {
 	const { manifest, index, loading, error, loadMod } = useModStore();
-	const [leftWidth, setLeftWidth] = useState(200);
-	const [rightWidth, setRightWidth] = useState(260);
+	const [leftWidth, setLeftWidth] = useState(198);
+	const [rightWidth, setRightWidth] = useState(220);
 	const containerRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => { loadMod('ra'); }, [loadMod]);
@@ -68,9 +68,12 @@ export function App() {
 				   onMouseLeave={e => (e.currentTarget.style.background = 'transparent')} />
 				<div style={{
 					flex: 1, overflow: 'auto', display: 'flex', flexDirection: 'column',
-					alignItems: 'center', justifyContent: 'center', background: C.centerBg,
+					alignItems: 'center', background: C.centerBg,
 				}}>
+					{/* Spacer pushes content toward center when it fits, disappears when it overflows */}
+					<div style={{ flex: '1 0 0' }} />
 					<SpriteCanvas />
+					<div style={{ flex: '1 0 0' }} />
 				</div>
 				<div onMouseDown={() => startDrag('right')} style={{
 					width: 4, cursor: 'col-resize', background: 'transparent', flexShrink: 0,
