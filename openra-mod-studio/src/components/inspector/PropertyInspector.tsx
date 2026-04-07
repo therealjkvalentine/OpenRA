@@ -1,6 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useModStore } from '../../stores/modStore';
+import { useBalanceStore } from '../../stores/balanceStore';
 import type { ActorEntry, SequenceImage } from '../../lib/mod/types';
+import type { BalanceProperty } from '../../lib/balance/balance-types';
+import { BalanceInline } from './BalanceInline';
+import { BalancePanel } from './BalancePanel';
 
 // RA-specific value enums
 const ARMOR_TYPES = ['None', 'Light', 'Heavy', 'Wood', 'Concrete'];
@@ -35,32 +39,68 @@ const TIPS: Record<string, string> = {
 	facings: 'Number of directional sprite variants. 8 = 45-degree increments (infantry), 16 = 22.5-degree, 32 = 11.25-degree (vehicles). The sprite file contains this many rotations per animation frame.',
 };
 
-type Tab = 'properties' | 'sequences';
+type Tab = 'properties' | 'sequences' | 'balance';
 
 export function PropertyInspector() {
-	const { selectedActor, sequenceImages } = useModStore();
+	const { selectedActor, sequenceImages, index, editedActorIds } = useModStore();
+	const runAnalysis = useBalanceStore(s => s.runAnalysis);
+	const balanceWarnings = useBalanceStore(s => s.warnings);
+	const dismissedIds = useBalanceStore(s => s.dismissedIds);
 	const [tab, setTab] = useState<Tab>('properties');
+
+	// Run balance analysis when mod index or edited actors change
+	useEffect(() => {
+		if (index?.allActors) {
+			runAnalysis(index.allActors, editedActorIds);
+		}
+	}, [index, editedActorIds, runAnalysis]);
+
+	// Must be before the early return to maintain hook order
+	const counts = useMemo(() => {
+		const dismissed = new Set(dismissedIds);
+		const active = balanceWarnings.filter(w => !dismissed.has(w.id));
+		return {
+			critical: active.filter(w => w.severity === 'critical').length,
+			warning: active.filter(w => w.severity === 'warning').length,
+			info: active.filter(w => w.severity === 'info').length,
+		};
+	}, [balanceWarnings, dismissedIds]);
 
 	if (!selectedActor) return <div style={st.placeholder}>Select a unit to inspect</div>;
 	const seqImage = sequenceImages.get(selectedActor.sequenceImageId);
+	const totalActive = counts.critical + counts.warning + counts.info;
 
 	return (
 		<div style={st.container}>
 			<div style={st.tabs}>
-				{(['properties', 'sequences'] as Tab[]).map(t => (
+				{(['properties', 'sequences', 'balance'] as Tab[]).map(t => (
 					<div key={t} style={{ ...st.tab, ...(tab === t ? st.tabActive : {}) }} onClick={() => setTab(t)}>
 						{t.charAt(0).toUpperCase() + t.slice(1)}
+						{t === 'balance' && totalActive > 0 && (
+							<span style={{
+								marginLeft: 4, fontSize: 9, fontWeight: 700,
+								padding: '0 4px', borderRadius: 6, lineHeight: '14px',
+								background: counts.critical > 0 ? '#f38b8b33' : counts.warning > 0 ? '#d4a84333' : '#7aa2f733',
+								color: counts.critical > 0 ? '#f38b8b' : counts.warning > 0 ? '#d4a843' : '#7aa2f7',
+							}}>
+								{totalActive}
+							</span>
+						)}
 					</div>
 				))}
 			</div>
-			{tab === 'properties' && <PropertiesTab actor={selectedActor} />}
+			{tab === 'properties' && <PropertiesTab actor={selectedActor} onSwitchToBalance={() => setTab('balance')} />}
 			{tab === 'sequences' && <SequencesTab seqImage={seqImage ?? null} />}
+			{tab === 'balance' && <BalancePanel actorId={selectedActor.id} onSwitchToProperties={() => setTab('properties')} />}
 		</div>
 	);
 }
 
-function PropertiesTab({ actor }: { actor: ActorEntry }) {
+function PropertiesTab({ actor, onSwitchToBalance }: { actor: ActorEntry; onSwitchToBalance?: () => void }) {
 	const [showYaml, setShowYaml] = useState(false);
+	const update = useModStore(s => s.updateActorProperty);
+	const onChange = (key: import('../../stores/modStore').EditableActorKey) => (val: string) => update(actor.id, key, val);
+	const bi = (prop: BalanceProperty) => <BalanceInline actorId={actor.id} property={prop} onNavigate={onSwitchToBalance} />;
 	return (
 		<>
 			<Section title="Identity">
@@ -71,31 +111,33 @@ function PropertiesTab({ actor }: { actor: ActorEntry }) {
 			</Section>
 
 			<Section title="Economics">
-				<EditRow label="Cost" value={actor.cost !== null ? String(actor.cost) : ''} tip={TIPS.cost} prefix="$" />
-				<EditRow label="Build Order" value={String(actor.buildPaletteOrder)} tip={TIPS.buildOrder} />
+				<EditRow label="Cost" value={actor.cost !== null ? String(actor.cost) : ''} tip={TIPS.cost} prefix="$" leading={bi('cost')} onChange={onChange('cost')} />
+				<EditRow label="Build Order" value={String(actor.buildPaletteOrder)} tip={TIPS.buildOrder} onChange={onChange('buildPaletteOrder')} />
 			</Section>
 
 			<Section title="Combat">
-				<EditRow label="Health" value={actor.health !== null ? String(actor.health) : '-'} tip={TIPS.health} suffix="HP" />
-				<SelectRow label="Armor" value={actor.armorType ?? 'None'} options={ARMOR_TYPES} tip={TIPS.armor} />
-				<EditRow label="Speed" value={actor.speed !== null ? String(actor.speed) : '-'} tip={TIPS.speed} />
-				<SelectRow label="Weapon" value={actor.weapon ?? 'None'} options={['None', ...RA_WEAPONS]} tip={TIPS.weapon} />
+				<EditRow label="Health" value={actor.health !== null ? String(actor.health) : ''} tip={TIPS.health} suffix="HP" leading={bi('health')} onChange={onChange('health')} />
+				<SelectRow label="Armor" value={actor.armorType ?? 'None'} options={ARMOR_TYPES} tip={TIPS.armor} leading={bi('armor')} onChange={onChange('armorType')} />
+				<EditRow label="Speed" value={actor.speed !== null ? String(actor.speed) : ''} tip={TIPS.speed} leading={bi('speed')} onChange={onChange('speed')} />
+				<SelectRow label="Weapon" value={actor.weapon ?? 'None'} options={['None', ...RA_WEAPONS]} tip={TIPS.weapon} leading={bi('weapon')} onChange={onChange('weapon')} />
 				{actor.weaponSecondary && <Row label="Weapon 2" value={actor.weaponSecondary} tip={TIPS.weaponSecondary} />}
-				<Row label="Sight" value={actor.sight ?? '-'} tip={TIPS.sight} />
-				<EditRow label="Turn Spd" value={actor.turnSpeed !== null ? String(actor.turnSpeed) : '20'} tip={TIPS.turnSpeed} placeholder="20 (inherited)" />
-				{actor.turretTurnSpeed !== null && <EditRow label="Turret Spd" value={String(actor.turretTurnSpeed)} tip={TIPS.turretTurnSpeed} />}
+				<EditRow label="Sight" value={actor.sight ?? '-'} tip={TIPS.sight} leading={bi('sight')} onChange={onChange('sight')} />
+				<EditRow label="Turn Spd" value={actor.turnSpeed !== null ? String(actor.turnSpeed) : '20'} tip={TIPS.turnSpeed} placeholder="20 (inherited)" onChange={onChange('turnSpeed')} />
+				{actor.turretTurnSpeed !== null && <EditRow label="Turret Spd" value={String(actor.turretTurnSpeed)} tip={TIPS.turretTurnSpeed} onChange={onChange('turretTurnSpeed')} />}
 			</Section>
 
 			<Section title="Graphics">
 				<Row label="Image ID" value={actor.sequenceImageId} tip={TIPS.imageId} />
 				<Row label="Body File" value={actor.bodyFilename ?? 'N/A'} tip={TIPS.bodyFile} />
 				<Row label="Icon File" value={actor.iconFilename ?? 'N/A'} tip={TIPS.iconFile} />
-				<EditRow label="Facings" value={String(actor.facings)} tip={TIPS.facings} />
+				<Row label="Facings" value={String(actor.facings)} tip={TIPS.facings} />
 			</Section>
 
 			{actor.inheritsFrom.length > 0 && (
 				<Section title="Inherits">
-					{actor.inheritsFrom.map((t: string, i: number) => <Row key={i} label={`[${i}]`} value={t} />)}
+					{actor.inheritsFrom.map((t: string, i: number) => (
+						<div key={i} style={{ fontSize: 10, color: '#a89880', padding: '2px 0', borderBottom: '1px solid #301818', fontFamily: 'monospace' }}>{t}</div>
+					))}
 				</Section>
 			)}
 
@@ -174,27 +216,37 @@ function InfoIcon({ tip }: { tip: string }) {
 	);
 }
 
-function Row({ label, value, tip }: { label: string; value: string; tip?: string }) {
+function Row({ label, value, tip, trailing }: { label: string; value: string; tip?: string; trailing?: React.ReactNode }) {
 	return (
 		<div style={{ display: 'flex', flexDirection: 'column' }}>
 			<div style={st.row}>
 				<span style={st.label}>{label}{tip && <InfoIcon tip={tip} />}</span>
-				<span style={st.value as React.CSSProperties}>{value}</span>
+				<span style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+					<span style={st.value as React.CSSProperties}>{value}</span>
+					{trailing}
+				</span>
 			</div>
 		</div>
 	);
 }
 
-function EditRow({ label, value, tip, prefix, suffix, placeholder }: {
-	label: string; value: string; tip?: string; prefix?: string; suffix?: string; placeholder?: string;
+function EditRow({ label, value, tip, prefix, suffix, leading, placeholder, onChange }: {
+	label: string; value: string; tip?: string; prefix?: string; suffix?: string; leading?: React.ReactNode; placeholder?: string;
+	onChange?: (val: string) => void;
 }) {
 	return (
 		<div style={{ display: 'flex', flexDirection: 'column' }}>
 			<div style={st.row}>
 				<span style={st.label}>{label}{tip && <InfoIcon tip={tip} />}</span>
 				<div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+					{leading}
 					{prefix && <span style={{ color: '#585b70', fontSize: 10 }}>{prefix}</span>}
-					<input style={st.editInput as React.CSSProperties} defaultValue={value} placeholder={placeholder} />
+					<input
+						style={st.editInput as React.CSSProperties}
+						value={value}
+						placeholder={placeholder}
+						onChange={e => onChange?.(e.target.value)}
+					/>
 					{suffix && <span style={{ color: '#585b70', fontSize: 10 }}>{suffix}</span>}
 				</div>
 			</div>
@@ -202,16 +254,20 @@ function EditRow({ label, value, tip, prefix, suffix, placeholder }: {
 	);
 }
 
-function SelectRow({ label, value, options, tip }: {
-	label: string; value: string; options: string[]; tip?: string;
+function SelectRow({ label, value, options, tip, leading, onChange }: {
+	label: string; value: string; options: string[]; tip?: string; leading?: React.ReactNode;
+	onChange?: (val: string) => void;
 }) {
 	return (
 		<div style={{ display: 'flex', flexDirection: 'column' }}>
 			<div style={st.row}>
 				<span style={st.label}>{label}{tip && <InfoIcon tip={tip} />}</span>
-				<select style={st.selectInput as React.CSSProperties} defaultValue={value}>
-					{options.map(o => <option key={o} value={o}>{o}</option>)}
-				</select>
+				<div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+					{leading}
+					<select style={st.selectInput as React.CSSProperties} value={value} onChange={e => onChange?.(e.target.value)}>
+						{options.map(o => <option key={o} value={o}>{o}</option>)}
+					</select>
+				</div>
 			</div>
 		</div>
 	);
@@ -221,15 +277,15 @@ const st = {
 	container: { padding: '8px 10px', overflow: 'auto', height: '100%' },
 	placeholder: { color: '#8a7e6b', fontSize: 12, padding: 16 },
 	tabs: { display: 'flex', borderBottom: '1px solid #4a2828', marginBottom: 8 },
-	tab: { padding: '5px 10px', fontSize: 11, cursor: 'pointer', color: '#8a7e6b', borderBottom: '2px solid transparent', userSelect: 'none' as const },
+	tab: { padding: '5px 7px', fontSize: 10, cursor: 'pointer', color: '#8a7e6b', borderBottom: '2px solid transparent', userSelect: 'none' as const },
 	tabActive: { color: '#d4a843', borderBottom: '2px solid #d4a843' },
 	section: { marginBottom: 12 },
 	sectionTitle: { fontSize: 10, fontWeight: 700, color: '#d4a843', textTransform: 'uppercase' as const, marginBottom: 4, letterSpacing: '0.5px' },
-	row: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: 11, borderBottom: '1px solid #301818' },
-	label: { color: '#a89880', minWidth: 65, display: 'flex', alignItems: 'center', gap: 3, fontSize: 11 },
-	value: { color: '#e8dcc8', textAlign: 'right' as const, maxWidth: '55%', wordBreak: 'break-all' as const, fontSize: 11 },
-	editInput: { background: '#3a2020', border: '1px solid #5a3838', borderRadius: 3, color: '#e8dcc8', fontSize: 11, padding: '1px 5px', textAlign: 'right' as const, width: 65, outline: 'none' },
-	selectInput: { background: '#3a2020', border: '1px solid #5a3838', borderRadius: 3, color: '#e8dcc8', fontSize: 10, padding: '1px 3px', outline: 'none', maxWidth: 90 },
+	row: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 0', fontSize: 11, borderBottom: '1px solid #301818', gap: 6 },
+	label: { color: '#a89880', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 3, fontSize: 11 },
+	value: { color: '#e8dcc8', textAlign: 'right' as const, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' as const, whiteSpace: 'nowrap' as const, fontSize: 11 },
+	editInput: { background: '#3a2020', border: '1px solid #5a3838', borderRadius: 3, color: '#e8dcc8', fontSize: 11, padding: '1px 5px', textAlign: 'right' as const, width: 60, outline: 'none' },
+	selectInput: { background: '#3a2020', border: '1px solid #5a3838', borderRadius: 3, color: '#e8dcc8', fontSize: 10, padding: '1px 3px', outline: 'none' },
 	infoBtn: {
 		width: 13, height: 13, borderRadius: '50%', border: '1px solid #6b5a48', background: 'none',
 		color: '#6b5a48', fontSize: 8, cursor: 'pointer', display: 'inline-flex',

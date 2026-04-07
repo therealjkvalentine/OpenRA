@@ -19,8 +19,8 @@ const C = {
 
 export function App() {
 	const { manifest, index, loading, error, loadMod } = useModStore();
-	const [leftWidth, setLeftWidth] = useState(200);
-	const [rightWidth, setRightWidth] = useState(260);
+	const [leftWidth, setLeftWidth] = useState(198);
+	const [rightWidth, setRightWidth] = useState(220);
 	const containerRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => { loadMod('ra'); }, [loadMod]);
