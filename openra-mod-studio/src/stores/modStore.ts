@@ -108,6 +108,12 @@ export const useModStore = create<ModState>((set, get) => ({
 			}
 
 			set({ manifest, index, sequenceImages: seqMap, fluentMessages, loading: false });
+
+				// Auto-select Light Tank as default view
+				const defaultActor = index.allActors.find(a => a.id === '1TNK') ?? index.allActors[0] ?? null;
+				if (defaultActor) {
+					set({ selectedActor: defaultActor });
+				}
 		} catch (err) {
 			set({ error: String(err), loading: false });
 		}
