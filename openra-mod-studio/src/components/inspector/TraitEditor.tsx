@@ -94,20 +94,23 @@ function useFieldStore(actor: ActorEntry) {
 	return { get, set, getOriginal, isChanged, reset };
 }
 
-// ── Main Component ──
+// ── Standalone Traits tab (kept for backwards compat but delegates to AllTraitsTree) ──
 export function TraitEditor({ actor }: { actor: ActorEntry }) {
-	const fields = useFieldStore(actor);
-	const selfLabel = actor.id;
+	return (
+		<div style={{ overflow: 'auto', height: '100%', padding: '4px 0' }}>
+			<AllTraitsTree actor={actor} />
+		</div>
+	);
+}
 
-	// Update SOURCE_LABELS for current actor
-	SOURCE_LABELS.self = selfLabel;
+// ── All Traits Tree (embeddable in Properties tab) ──
+export function AllTraitsTree({ actor }: { actor: ActorEntry }) {
+	const fields = useFieldStore(actor);
+	SOURCE_LABELS.self = actor.id;
 
 	return (
-		<div style={{ overflow: 'auto', height: '100%' }}>
-			{/* Summary Panel */}
-			<SummaryPanel actor={actor} fields={fields} />
-			{/* Trait Tree */}
-			<div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 8px 2px', }}>
+		<>
+			<div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0 4px' }}>
 				<span style={{ fontSize: 10, fontWeight: 700, color: C.textDim, whiteSpace: 'nowrap' }}>ALL TRAITS</span>
 				<div style={{ flex: 1, height: 1, background: C.border }} />
 			</div>
@@ -197,11 +200,11 @@ export function TraitEditor({ actor }: { actor: ActorEntry }) {
 				<TraitRow name="ScriptTriggers" tip="Lua hooks for events." source="exists" inherited defaults fields={fields} />
 			</TraitSection>
 			<div style={{ height: 16 }} />
-		</div>
+		</>
 	);
 }
 
-// ── Summary Panel ──
+// ── Summary Panel (unused, kept for reference) ──
 function SummaryPanel({ actor, fields }: { actor: ActorEntry; fields: ReturnType<typeof useFieldStore> }) {
 	return (
 		<div style={{ margin: '4px 6px', background: C.surface, border: `1px solid ${C.border}`, borderRadius: 6, overflow: 'hidden' }}>
@@ -478,19 +481,8 @@ function TraitRow({ name, tip, source, inherited, condition, defaults, fields, f
 				>Reset</button>
 			)}
 
-			{/* Source badges + condition - fixed width, between name and values */}
-			{extraSources?.map(s => <SourceBadge key={s} type={s} />)}
-			<SourceBadge type={source} />
-			{condition && (
-				<span style={{
-					fontSize: 8, background: 'rgba(138,126,107,.08)', border: '1px solid rgba(138,126,107,.15)',
-					borderRadius: 3, padding: '0 3px', color: C.textDim, fontFamily: "'SF Mono','Cascadia Code','Fira Code',monospace",
-					whiteSpace: 'nowrap', flexShrink: 0,
-				}}>{condition}</span>
-			)}
-
-			{/* Props area - flex:1, shrinks last (values are most important) */}
-			<span style={{ flex: 1, fontFamily: "'SF Mono','Cascadia Code','Fira Code',monospace", fontSize: 9, color: C.textMuted, whiteSpace: 'nowrap', minWidth: 0, textAlign: 'right' }}>
+			{/* Props/values area - LEFTMOST after name, always visible */}
+			<span style={{ fontFamily: "'SF Mono','Cascadia Code','Fira Code',monospace", fontSize: 9, color: C.textMuted, whiteSpace: 'nowrap', flexShrink: 0 }}>
 				{defaults ? (
 					<span style={{ color: C.textDim }}>defaults</span>
 				) : fieldMap ? (
@@ -538,6 +530,20 @@ function TraitRow({ name, tip, source, inherited, condition, defaults, fields, f
 				) : null}
 				{vetPercent && <span>%</span>}
 			</span>
+
+			{/* Spacer pushes badges/conditions to the right */}
+			<span style={{ flex: 1 }} />
+
+			{/* Source badges + condition - rightmost, hidden first on narrow */}
+			{condition && (
+				<span style={{
+					fontSize: 8, background: 'rgba(138,126,107,.08)', border: '1px solid rgba(138,126,107,.15)',
+					borderRadius: 3, padding: '0 3px', color: C.textDim, fontFamily: "'SF Mono','Cascadia Code','Fira Code',monospace",
+					whiteSpace: 'nowrap', flexShrink: 1, overflow: 'hidden',
+				}}>{condition}</span>
+			)}
+			{extraSources?.map(s => <SourceBadge key={s} type={s} />)}
+			<SourceBadge type={source} />
 		</div>
 	);
 }

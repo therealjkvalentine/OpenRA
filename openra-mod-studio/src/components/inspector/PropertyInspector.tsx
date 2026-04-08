@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useModStore } from '../../stores/modStore';
 import { useBalanceStore } from '../../stores/balanceStore';
 import type { ActorEntry, SequenceImage } from '../../lib/mod/types';
-import { TraitEditor } from './TraitEditor';
+import { AllTraitsTree } from './TraitEditor';
 import type { BalanceProperty } from '../../lib/balance/balance-types';
 import { BalanceInline } from './BalanceInline';
 import { BalancePanel } from './BalancePanel';
@@ -40,7 +40,7 @@ const TIPS: Record<string, string> = {
 	facings: 'Number of directional sprite variants. 8 = 45-degree increments (infantry), 16 = 22.5-degree, 32 = 11.25-degree (vehicles). The sprite file contains this many rotations per animation frame.',
 };
 
-type Tab = 'properties' | 'sequences' | 'balance' | 'traits';
+type Tab = 'properties' | 'sequences' | 'balance';
 
 export function PropertyInspector() {
 	const { selectedActor, sequenceImages, index, editedActorIds } = useModStore();
@@ -74,7 +74,7 @@ export function PropertyInspector() {
 	return (
 		<div style={st.container}>
 			<div style={st.tabs}>
-				{(['properties', 'sequences', 'balance', 'traits'] as Tab[]).map(t => (
+				{(['properties', 'sequences', 'balance'] as Tab[]).map(t => (
 					<div key={t} style={{ ...st.tab, ...(tab === t ? st.tabActive : {}) }} onClick={() => setTab(t)}>
 						{t.charAt(0).toUpperCase() + t.slice(1)}
 						{t === 'balance' && totalActive > 0 && (
@@ -93,7 +93,6 @@ export function PropertyInspector() {
 			{tab === 'properties' && <PropertiesTab actor={selectedActor} onSwitchToBalance={() => setTab('balance')} />}
 			{tab === 'sequences' && <SequencesTab seqImage={seqImage ?? null} />}
 			{tab === 'balance' && <BalancePanel actorId={selectedActor.id} onSwitchToProperties={() => setTab('properties')} />}
-			{tab === 'traits' && <TraitEditor actor={selectedActor} />}
 		</div>
 	);
 }
@@ -160,6 +159,8 @@ function PropertiesTab({ actor, onSwitchToBalance }: { actor: ActorEntry; onSwit
 					</pre>
 				)}
 			</div>
+
+			<AllTraitsTree actor={actor} />
 		</>
 	);
 }
